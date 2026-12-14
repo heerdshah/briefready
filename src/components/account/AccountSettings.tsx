@@ -1,0 +1,226 @@
+import { AnimatePresence, motion } from "framer-motion";
+import { useState, type FormEvent, type ReactNode } from "react";
+import { changePassword, changeUsername, deleteAccount, MIN_PASSWORD } from "../../lib/auth";
+import { DUR, EASE_SMOOTH } from "../../lib/motion";
+import { clearUserData, moveUserData } from "../../lib/storage";
+import { getTheme, setTheme, type Theme } from "../../lib/theme";
+import { BOX, FIELD, PILL, PILL_SOLID } from "./bits";
+
+type Panel = "username" | "password" | "delete" | null;
+
+function Row({ title, hint, action, children }: { title: string; hint: string; action?: ReactNode; children?: ReactNode }) {
+  return (
+    <div className="border-t border-[color:var(--br-line)] py-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-[15.5px] font-bold">{title}</p>
+          <p className="mt-0.5 text-[13.5px] text-[color:var(--br-ink)]/60">{hint}</p>
+        </div>
+        {action}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function Drawer({ open, children }: { open: boolean; children: ReactNode }) {
+  return (
+    <AnimatePresence initial={false}>
+      {open && (
+        <motion.div
+          initial={{ height: 0, opacity: 0 }}
+          animate={{ height: "auto", opacity: 1 }}
+          exit={{ height: 0, opacity: 0 }}
+          transition={{ duration: DUR.fast, ease: EASE_SMOOTH }}
+          className="overflow-hidden"
+        >
+          <div className="pt-4">{children}</div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+}
+
+const Label = ({ id, children }: { id: string; children: ReactNode }) => (
+  <label htmlFor={id} className="mb-1.5 block text-[12.5px] font-semibold text-[color:var(--br-ink)]/70">{children}</label>
+);
+
+const Err = ({ text }: { text: string }) =>
+  text ? <p role="alert" className="mt-3 rounded-lg bg-[rgba(185,116,27,0.12)] px-3.5 py-2.5 text-[13.5px] font-medium text-[color:var(--br-amber)]">{text}</p> : null;
+
+/** Settings box: theme, username, password, delete account. */
+export default function AccountSettings({
+  user,
+  onUserChanged,
+  onAccountDeleted,
+  notify,
+}: {
+  user: string;
+  onUserChanged: (name: string) => void;
+  onAccountDeleted: () => void;
+  notify: (msg: string) => void;
+}) {
+  const [theme, setThemeState] = useState<Theme>(getTheme);
+  const [panel, setPanel] = useState<Panel>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+
+  const [newName, setNewName] = useState("");
+  const [pwForName, setPwForName] = useState("");
+  const [curPw, setCurPw] = useState("");
+  const [nextPw, setNextPw] = useState("");
+  const [nextPw2, setNextPw2] = useState("");
+  const [pwForDelete, setPwForDelete] = useState("");
+  const [sure, setSure] = useState(false);
+
+  const toggle = (p: Exclude<Panel, null>) => {
+    setErr("");
+    setNewName(""); setPwForName(""); setCurPw(""); setNextPw(""); setNextPw2(""); setPwForDelete(""); setSure(false);
+    setPanel((cur) => (cur === p ? null : p));
+  };
+  const pick = (t: Theme) => { setThemeState(t); setTheme(t); };
+
+  const submitName = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true); setErr("");
+    const r = await changeUsername(user, newName, pwForName);
+    setBusy(false);
+    if (!r.ok) { setErr(r.error); return; }
+    moveUserData(user, r.user); // every saved brief follows the new name
+    onUserChanged(r.user);
+    setPanel(null);
+    notify(`Username changed to ${r.user}`);
+  };
+
+  const submitPw = async (e: FormEvent) => {
+    e.preventDefault();
+    if (nextPw !== nextPw2) { setErr("The two new passwords do not match."); return; }
+    setBusy(true); setErr("");
+    const r = await changePassword(user, curPw, nextPw);
+    setBusy(false);
+    if (!r.ok) { setErr(r.error); return; }
+    setPanel(null);
+    notify("Password changed");
+  };
+
+  const submitDelete = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!sure) { setErr("Tick the box to confirm."); return; }
+    setBusy(true); setErr("");
+    const r = await deleteAccount(user, pwForDelete);
+    setBusy(false);
+    if (!r.ok) { setErr(r.error); return; }
+    clearUserData(user);
+    onAccountDeleted();
+  };
+
+  const themeCard = (t: Theme, label: string, hint: string) => {
+    const on = theme === t;
+    const dark = t === "dark";
+    return (
+      <button
+        key={t}
+        type="button"
+        role="radio"
+        aria-checked={on}
+        onClick={() => pick(t)}
+        className={`rounded-[26px] border-2 bg-[color:var(--br-surface)] p-3 text-left transition-[border-color,box-shadow] duration-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--br-orange)] ${
+          on ? "border-[color:var(--br-orange)] shadow-[0_0_0_5px_rgba(242,100,48,0.14),0_12px_30px_-14px_rgba(242,100,48,0.45)]" : "border-[color:var(--br-line)] hover:border-[rgba(var(--br-ink-rgb),0.25)]"
+        }`}
+      >
+        <div className="rounded-2xl border border-[color:var(--br-line)] p-4" style={{ background: dark ? "#121211" : "#f3f1ea" }} aria-hidden>
+          <div className="h-2.5 w-9 rounded-full" style={{ background: dark ? "#f3f1ea" : "#141413" }} />
+          <div className="mt-3 h-8 rounded-lg border" style={{ background: dark ? "#1d1c1a" : "#ffffff", borderColor: dark ? "#2c2a27" : "#e4e1d8" }} />
+          <div className="mt-2.5 h-2 w-12 rounded-full bg-[#f26430]" />
+        </div>
+        <div className="flex items-start justify-between gap-3 px-2 pb-1 pt-3.5">
+          <div>
+            <p className="text-[16px] font-bold">{label}</p>
+            <p className="mt-0.5 text-[13.5px] text-[color:var(--br-ink)]/60">{hint}</p>
+          </div>
+          <span className={`mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full border-2 ${on ? "border-[#f26430] bg-[#f26430]" : "border-[color:var(--br-line)]"}`} aria-hidden>
+            {on && <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M2.5 6.2l2.4 2.4 4.6-5" stroke="#fff" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>}
+          </span>
+        </div>
+      </button>
+    );
+  };
+
+  return (
+    <section className={BOX} aria-labelledby="settings-h">
+      <h2 id="settings-h" className="br-display text-[clamp(24px,3vw,32px)] font-bold">Settings</h2>
+
+      <div className="mt-5">
+        <Row title="Theme" hint="Pick how BriefReady looks. The layout stays the same; only the colours change.">
+          <div role="radiogroup" aria-label="Theme" className="mt-4 grid gap-4 sm:grid-cols-2">
+            {themeCard("light", "Light", "Warm cream, the default")}
+            {themeCard("dark", "Black", "Easy on the eyes at night")}
+          </div>
+        </Row>
+
+        <Row
+          title="Username"
+          hint={`Currently ${user}. Your saved briefs move with it.`}
+          action={<button type="button" onClick={() => toggle("username")} aria-expanded={panel === "username"} className={PILL}>{panel === "username" ? "Cancel" : "Change username"}</button>}
+        >
+          <Drawer open={panel === "username"}>
+            <form onSubmit={submitName} className="grid max-w-[460px] gap-3.5">
+              <div><Label id="nu">New username</Label><input id="nu" className={FIELD} value={newName} onChange={(e) => setNewName(e.target.value)} autoComplete="username" maxLength={20} required /></div>
+              <div><Label id="nup">Current password</Label><input id="nup" type="password" className={FIELD} value={pwForName} onChange={(e) => setPwForName(e.target.value)} autoComplete="current-password" required /></div>
+              <Err text={err} />
+              <div><button type="submit" disabled={busy} className={PILL_SOLID}>{busy ? "Saving…" : "Save username"}</button></div>
+            </form>
+          </Drawer>
+        </Row>
+
+        <Row
+          title="Password"
+          hint={`At least ${MIN_PASSWORD} characters.`}
+          action={<button type="button" onClick={() => toggle("password")} aria-expanded={panel === "password"} className={PILL}>{panel === "password" ? "Cancel" : "Change password"}</button>}
+        >
+          <Drawer open={panel === "password"}>
+            <form onSubmit={submitPw} className="grid max-w-[460px] gap-3.5">
+              <div><Label id="cp">Current password</Label><input id="cp" type="password" className={FIELD} value={curPw} onChange={(e) => setCurPw(e.target.value)} autoComplete="current-password" required /></div>
+              <div><Label id="np">New password</Label><input id="np" type="password" className={FIELD} value={nextPw} onChange={(e) => setNextPw(e.target.value)} autoComplete="new-password" required /></div>
+              <div><Label id="np2">Repeat new password</Label><input id="np2" type="password" className={FIELD} value={nextPw2} onChange={(e) => setNextPw2(e.target.value)} autoComplete="new-password" required /></div>
+              <Err text={err} />
+              <div><button type="submit" disabled={busy} className={PILL_SOLID}>{busy ? "Saving…" : "Save password"}</button></div>
+            </form>
+          </Drawer>
+        </Row>
+
+        <Row
+          title="Delete account"
+          hint="Permanently removes your account and every brief saved under it, including Recently deleted."
+          action={
+            <button
+              type="button"
+              onClick={() => toggle("delete")}
+              aria-expanded={panel === "delete"}
+              className="rounded-full border-2 border-[color:var(--br-amber)] px-5 py-2 text-[14px] font-semibold text-[color:var(--br-amber)] transition-colors hover:bg-[rgba(185,116,27,0.1)]"
+            >
+              {panel === "delete" ? "Cancel" : "Delete account"}
+            </button>
+          }
+        >
+          <Drawer open={panel === "delete"}>
+            <form onSubmit={submitDelete} className="grid max-w-[460px] gap-3.5">
+              <p className="text-[14px] leading-relaxed text-[color:var(--br-ink)]/75">This cannot be undone. Enter your password to confirm.</p>
+              <div><Label id="dp">Password</Label><input id="dp" type="password" className={FIELD} value={pwForDelete} onChange={(e) => setPwForDelete(e.target.value)} autoComplete="current-password" required /></div>
+              <label className="flex items-start gap-2.5 text-[14px]">
+                <input type="checkbox" checked={sure} onChange={(e) => setSure(e.target.checked)} className="mt-1 h-4 w-4 accent-[color:var(--br-amber)]" />
+                <span>I understand my account and all my briefs will be deleted permanently.</span>
+              </label>
+              <Err text={err} />
+              <div>
+                <button type="submit" disabled={busy} className="rounded-full border-2 border-[color:var(--br-amber)] bg-[color:var(--br-amber)] px-5 py-2 text-[14px] font-semibold text-[color:var(--br-surface)] transition-transform hover:scale-[1.03] disabled:opacity-45">
+                  {busy ? "Deleting…" : "Delete my account"}
+                </button>
+              </div>
+            </form>
+          </Drawer>
+        </Row>
+      </div>
+    </section>
+  );
+}

@@ -1,0 +1,489 @@
+import { AnimatePresence, motion } from "framer-motion";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { readiness } from "../../engine/analyze";
+import type { Tool } from "../../engine/compose";
+import { applyAlert, clientConfirmed, confirmField, dismissAlert, reopenField, setSuggestion, type ReconcileStage } from "../../engine/reconcile";
+import { spansOf, type Alert, type ReplyReport, type Session, type Source } from "../../engine/types";
+import { analyzeBrief, reconcileReply } from "../../lib/api";
+import { loadCurrent, newId, saveCurrent, upsertHistory } from "../../lib/storage";
+import { DUR, EASE_SMOOTH, modalBackdropVariants, modalSurfaceVariants, tabContentVariants } from "../../lib/motion";
+import { AnimatedScore, SubtleNumber } from "./AnimatedNumber";
+import BriefPane from "./BriefPane";
+import ClarifyPane from "./ClarifyPane";
+import DeliverPane from "./DeliverPane";
+import FeasibilityPane from "./FeasibilityPane";
+import SourcePane from "./SourcePane";
+import Footer from "../Footer";
+import Navbar, { NavPills } from "../Navbar";
+import { useDraft } from "./MessageDraft";
+import ToolsPane from "./ToolsPane";
+import { Btn, ST, Tabs, Toast, type ToastData } from "./ui";
+
+const EMPTY: Session = { messages: [], fields: [], alerts: [], suggestions: [], masked: [] };
+
+type TabId = "brief" | "clarify" | "tools" | "feasibility" | "deliver";
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const STAGES = ["Paste", "Protect", "Analyze", "Audit", "Prioritize", "Clarify", "Update", "Finalize"];
+
+function AlertCard({ a, onApply, onDismiss }: { a: Alert; onApply: () => void; onDismiss: () => void }) {
+  return (
+    <li className="border-t border-[color:var(--br-line)] py-4" role="alert">
+      <p className="text-[12px] font-bold tracking-[0.14em] text-[color:var(--br-amber)]">{a.kind === "feasibility" ? "FEASIBILITY" : a.kind === "drift" ? "SCOPE DRIFT" : "CONFLICT"}</p>
+      <p className="br-display mt-1 text-[20px] font-bold">{a.title}</p>
+      <p className="mt-1 max-w-[62ch] text-[14.5px] leading-relaxed">{a.detail}</p>
+      {a.apply ? (
+        <div className="mt-2 flex gap-5">
+          <Btn kind="text" onClick={onApply}>{a.options[0]}</Btn>
+          <Btn kind="text" onClick={onDismiss}>{a.options[1]}</Btn>
+        </div>
+      ) : (
+        <div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1">
+          {a.options.map((o) => <span key={o} className="text-[13.5px] font-semibold">&bull; {o}</span>)}
+          <Btn kind="text" onClick={onDismiss}>Dismiss</Btn>
+        </div>
+      )}
+    </li>
+  );
+}
+
+/** Compulsory yes/no question when the client changed an earlier answer. No close button, no Escape, no backdrop click. */
+function ConflictModal({ a, onYes, onNo }: { a: Alert; onYes: () => void; onNo: () => void }) {
+  const yes = useRef<HTMLButtonElement>(null);
+  const no = useRef<HTMLButtonElement>(null);
+  useEffect(() => { yes.current?.focus(); }, [a.id]);
+  const trap = (e: KeyboardEvent) => {
+    if (e.key === "Escape") { e.preventDefault(); return; }
+    if (e.key === "Tab") { e.preventDefault(); (document.activeElement === yes.current ? no.current : yes.current)?.focus(); }
+  };
+  return (
+    <motion.div
+      variants={modalBackdropVariants}
+      initial="initial"
+      animate="animate"
+      exit="exit"
+      className="fixed inset-0 z-[70] grid place-items-center bg-[rgba(var(--br-ink-rgb),0.5)] p-5 backdrop-blur-[2px]"
+      role="alertdialog"
+      aria-modal="true"
+      aria-labelledby="cm-title"
+      aria-describedby="cm-body"
+      onKeyDown={trap}
+    >
+      <motion.div
+        variants={modalSurfaceVariants}
+        className="w-full max-w-[500px] rounded-2xl border border-[color:var(--br-amber)]/35 bg-[color:var(--br-cream)] p-7 shadow-2xl"
+      >
+        <p className="flex items-center gap-2 text-[12px] font-bold tracking-[0.14em] text-[color:var(--br-amber)]">
+          <span className="inline-block h-2 w-2 rounded-full bg-[color:var(--br-amber)]" aria-hidden />
+          {a.kind === "drift" ? "SCOPE DRIFT" : "THE CLIENT CHANGED SOMETHING"}
+        </p>
+        <h3 id="cm-title" className="br-display mt-2 text-[30px] font-bold">Update it?</h3>
+        <p id="cm-body" className="mt-3 text-[17px] leading-relaxed">{a.question ?? a.detail}</p>
+        <div className="mt-7 flex flex-wrap gap-3">
+          <motion.button
+            ref={yes}
+            type="button"
+            whileHover={{ scale: 1.02 }}
+            whileTap={{ scale: 0.97 }}
+            transition={{ duration: DUR.quick, ease: EASE_SMOOTH }}
+            onClick={onYes}
+            className="rounded-full bg-[color:var(--br-ink)] px-6 py-3 text-[15px] font-semibold text-[color:var(--br-on-ink)]"
+          >
+            Yes, change it
+          </motion.button>
+          <motion.button
+            ref={no}
+            type="button"
+            whileHover={{ scale: 1.02 }}
+            whileTap={{ scale: 0.97 }}
+            transition={{ duration: DUR.quick, ease: EASE_SMOOTH }}
+            onClick={onNo}
+            className="rounded-full border-2 border-[color:var(--br-ink)] px-6 py-3 text-[15px] font-semibold transition-colors hover:bg-[rgba(var(--br-ink-rgb),0.04)]"
+          >
+            No, keep the old one
+          </motion.button>
+        </div>
+        <p className="mt-4 text-[12.5px] text-[color:var(--br-ink)]/55">Yes uses the new value. No keeps the old one.</p>
+      </motion.div>
+    </motion.div>
+  );
+}
+
+export default function Workspace({ user, seed, onSeedUsed, onHome, onAccount }: { user: string; seed: string; onSeedUsed: () => void; onHome: () => void; onAccount: () => void }) {
+  const saved = useRef(seed ? null : loadCurrent(user));
+  const briefId = useRef<string | null>(saved.current?.id ?? null);
+  const [session, setSession] = useState<Session | null>(() => saved.current?.session ?? null);
+  const [step, setStep] = useState<number | null>(null);
+  const [replyStage, setReplyStage] = useState<ReconcileStage | null>(null);
+  const [tab, setTab] = useState<TabId>("brief");
+  const [active, setActive] = useState<string | null>(null);
+  const [report, setReport] = useState<ReplyReport | null>(null);
+  const [seenFeas, setSeenFeas] = useState("");
+  const [analysisKey, setAnalysisKey] = useState(0);
+  const [briefStagger, setBriefStagger] = useState(false);
+  const [flashIds, setFlashIds] = useState<Record<string, number>>({});
+  const [toast, setToast] = useState<ToastData | null>(null);
+
+  // Preserved across tab switches; reset when starting a new brief
+  const [whatIfIds, setWhatIfIds] = useState<string[]>([]);
+  const [deliverTool, setDeliverTool] = useState<Tool>("v0");
+  const [deliverPrompt, setDeliverPrompt] = useState<string | null>(null);
+
+  const started = useRef(false);
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const draft = useDraft(session);
+
+  // Every change is saved to this account: the open brief, and its entry in the history list
+  useEffect(() => {
+    if (!session) { saveCurrent(user, null, null); return; }
+    if (!briefId.current) briefId.current = newId();
+    saveCurrent(user, briefId.current, session);
+    upsertHistory(user, briefId.current, session);
+  }, [session, user]);
+
+  const showToast = useCallback((title: string, detail?: string, tone: ToastData["tone"] = "green") => {
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    const id = Date.now();
+    setToast({ id, title, detail, tone });
+    toastTimer.current = setTimeout(() => setToast(null), 3800);
+  }, []);
+
+  const triggerFlash = useCallback((ids: string[]) => {
+    if (!ids.length) return;
+    const tick = Date.now();
+    setFlashIds((prev) => {
+      const next = { ...prev };
+      ids.forEach((id) => { next[id] = tick; });
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!briefStagger) return;
+    const id = setTimeout(() => setBriefStagger(false), 450);
+    return () => clearTimeout(id);
+  }, [briefStagger]);
+
+  const run = useCallback(async (text: string) => {
+    const t = text.trim();
+    if (!t) return;
+    setReport(null);
+    setTab("brief");
+    setActive(null);
+    setWhatIfIds([]);
+    setDeliverPrompt(null);
+    setSeenFeas("");
+    for (let i = 2; i <= 5; i++) { setStep(i); await sleep(280); }
+    const next = await analyzeBrief(t);
+    setAnalysisKey((k) => k + 1);
+    setBriefStagger(true);
+    briefId.current = null; // a new message is a new brief in the history
+    setSession(next);
+    setStep(null);
+  }, []);
+
+  useEffect(() => {
+    if (seed && !started.current) { started.current = true; run(seed); onSeedUsed(); }
+  }, [seed, run, onSeedUsed]);
+
+  const pick = (id: string) => {
+    if (id === active) { setActive(null); return; }
+    setActive(id);
+    const f = session?.fields.find((x) => x.id === id);
+    const sp = f ? spansOf(f)[0] : undefined;
+    if (sp) document.getElementById(`span-${sp.msgId}-${sp.start}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  };
+
+  const fromMark = (id: string) => {
+    const switching = tab !== "brief";
+    setTab("brief");
+    setActive(id);
+    triggerFlash([id]);
+    setTimeout(() => document.getElementById(`field-${id}`)?.scrollIntoView({ block: "center", behavior: "smooth" }), switching ? 240 : 60);
+  };
+
+  const mut = (fn: (s: Session) => Session) => setSession((s) => (s ? fn(s) : s));
+  const confirm = (id: string, v: string, src: Source) => {
+    mut((s) => confirmField(s, id, v, src));
+    triggerFlash([id]);
+  };
+  const reopen = (id: string) => {
+    mut((s) => reopenField(s, id));
+    triggerFlash([id]);
+  };
+
+  const reply = async (text: string) => {
+    if (!session) return;
+    const prevStatuses = new Map(session.fields.map((f) => [f.id, f.status]));
+    setStep(7);
+    setReplyStage("reading");
+    try {
+      const r = await reconcileReply(session, text, setReplyStage);
+      const changedIds = r.session.fields
+        .filter((f) => {
+          const prev = prevStatuses.get(f.id);
+          return prev === undefined || (prev !== "confirmed" && f.status === "confirmed");
+        })
+        .map((f) => f.id);
+      setSession(r.session);
+      setReport(r.report);
+      if (changedIds.length) triggerFlash(changedIds);
+
+      if (r.report.conflicts > 0) {
+        showToast(
+          "Contradiction detected",
+          `${r.report.conflicts} earlier answer${r.report.conflicts === 1 ? "" : "s"} changed. Review before updating.`,
+          "amber",
+        );
+      } else if (r.report.details.length > 0) {
+        showToast(
+          "Brief updated",
+          `${r.report.details.length} item${r.report.details.length === 1 ? "" : "s"} moved to Confirmed.`,
+          "green",
+        );
+      } else {
+        showToast("Reply reviewed", "No new items could be confirmed without guessing.", "neutral");
+      }
+    } finally {
+      setReplyStage(null);
+      setStep(null);
+    }
+  };
+
+  const resetBrief = () => {
+    briefId.current = null;
+    setSession(null);
+    setReport(null);
+    setActive(null);
+    setWhatIfIds([]);
+    setDeliverPrompt(null);
+    setToast(null);
+  };
+
+  const r = session ? readiness(session) : null;
+  const pending = session?.alerts.find((a) => a.apply);
+  const feas = session ? session.alerts.filter((a) => a.kind === "feasibility") : [];
+  const feasSig = feas.map((a) => a.id).join(",");
+  const feasDot = feas.length > 0 && seenFeas !== feasSig;
+  useEffect(() => {
+    if (tab === "feasibility" && feasSig !== "") setSeenFeas(feasSig);
+  }, [tab, feasSig]);
+
+  return (
+    <div className="br-canvas flex min-h-screen flex-col">
+      <AnimatePresence>
+        {pending && (
+          <ConflictModal
+            key={pending.id}
+            a={pending}
+            onYes={() => {
+              const targetId = pending.apply?.fieldId;
+              mut((s) => applyAlert(s, pending));
+              if (targetId) triggerFlash([targetId]);
+              showToast("Answer updated", "The brief now uses the client's newer answer.", "green");
+            }}
+            onNo={() => {
+              mut((s) => dismissAlert(s, pending.id));
+              showToast("Earlier answer kept", "The original confirmed value remains unchanged.", "neutral");
+            }}
+          />
+        )}
+      </AnimatePresence>
+
+      <Navbar onHome={onHome}>
+        <NavPills user={user} current="brief" onBrief={session ? resetBrief : onHome} onUser={onAccount} />
+      </Navbar>
+
+      <div className="mx-auto grid w-full max-w-[1400px] gap-10 px-5 py-8 sm:px-8 lg:grid-cols-[minmax(300px,0.8fr)_1.4fr]">
+        <motion.aside
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: DUR.fast, delay: 0.05, ease: EASE_SMOOTH }}
+          className="lg:sticky lg:top-[84px] lg:max-h-[calc(100vh-108px)] lg:self-start lg:overflow-y-auto lg:pr-4"
+        >
+          <SourcePane
+            session={session}
+            activeId={active}
+            onPick={fromMark}
+            onAnalyze={run}
+            busy={step !== null}
+            replyStage={replyStage}
+            onReply={reply}
+            report={report}
+          />
+        </motion.aside>
+
+        <main className="min-w-0">
+          <div className="-mt-2 mb-2 flex justify-end">
+            <button
+              type="button"
+              onClick={resetBrief}
+              className="text-[14px] font-semibold underline decoration-transparent decoration-2 underline-offset-[6px] transition-[text-decoration-color] duration-200 hover:decoration-[color:var(--br-orange)] focus-visible:decoration-[color:var(--br-orange)]"
+            >
+              New brief
+            </button>
+          </div>
+          {!session && (
+            <motion.div
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: DUR.fast, delay: 0.1, ease: EASE_SMOOTH }}
+            >
+              <p role="status" className="mb-4 text-[14px] text-[color:var(--br-ink)]/60">
+                {step !== null ? (
+                  <span className="t-think-shimmer font-semibold" data-text={`${STAGES[step - 1]}...`}>
+                    {STAGES[step - 1]}...
+                  </span>
+                ) : (
+                  "Your brief fills in here as soon as you analyze the message. Every confirmed item will point back to an exact quote."
+                )}
+              </p>
+              <BriefPane session={EMPTY} activeId={null} onActivate={() => {}} onConfirm={() => {}} onReopen={() => {}} />
+            </motion.div>
+          )}
+
+          {session && r && (
+            <motion.div
+              key={`ws-${analysisKey}`}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              transition={{ duration: DUR.fast, ease: EASE_SMOOTH }}
+            >
+              <motion.section
+                aria-label="Scope readiness"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: DUR.fast, delay: 0.04, ease: EASE_SMOOTH }}
+              >
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <p className="br-display text-[40px] font-bold">
+                    <AnimatedScore key={`score-${analysisKey}`} value={r.pct} />
+                    <AnimatePresence mode="wait">
+                      <motion.span
+                        key={r.label}
+                        initial={{ opacity: 0, y: 4, filter: "blur(2px)" }}
+                        animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
+                        exit={{ opacity: 0, y: -4, filter: "blur(2px)" }}
+                        transition={{ duration: DUR.quick, ease: "easeInOut" }}
+                        className="ml-3 inline-block text-[17px] font-semibold text-[color:var(--br-ink)]/60"
+                      >
+                        {r.label}
+                      </motion.span>
+                    </AnimatePresence>
+                  </p>
+                  <p className="text-[13px] text-[color:var(--br-ink)]/60">
+                    <span style={{ color: ST.confirmed.color }}><SubtleNumber value={r.confirmed} /> confirmed</span> &middot;{" "}
+                    <span style={{ color: ST.unclear.color }}><SubtleNumber value={r.unclear} /> unclear</span> &middot;{" "}
+                    <span style={{ color: ST.tbc.color }}><SubtleNumber value={r.tbc} /> to be confirmed</span>
+                  </p>
+                </div>
+                <div className="mt-2 flex h-1.5 overflow-hidden rounded-full bg-[color:var(--br-line)]" aria-hidden>
+                  <motion.span
+                    initial={{ width: "0%" }}
+                    animate={{ width: `${(r.confirmed / r.total) * 100}%` }}
+                    transition={{ duration: 0.65, ease: EASE_SMOOTH }}
+                    style={{ background: ST.confirmed.color }}
+                  />
+                  <motion.span
+                    initial={{ width: "0%" }}
+                    animate={{ width: `${(r.unclear / r.total) * 100}%` }}
+                    transition={{ duration: 0.65, delay: 0.04, ease: EASE_SMOOTH }}
+                    style={{ background: "var(--br-coral)" }}
+                  />
+                </div>
+              </motion.section>
+
+              <motion.div
+                className="mt-8"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: DUR.fast, delay: 0.12, ease: EASE_SMOOTH }}
+              >
+                {session.alerts.some((a) => !a.apply && a.kind !== "feasibility") && (
+                  <ul className="mb-6">
+                    {session.alerts.filter((a) => !a.apply && a.kind !== "feasibility").map((a) => (
+                      <AlertCard key={a.id} a={a} onApply={() => mut((s) => applyAlert(s, a))} onDismiss={() => mut((s) => dismissAlert(s, a.id))} />
+                    ))}
+                  </ul>
+                )}
+                <Tabs<TabId>
+                  tabs={[
+                    { id: "brief", label: "Brief" },
+                    { id: "clarify", label: "Clarify" },
+                    { id: "tools", label: "Scope tools" },
+                    { id: "feasibility", label: "Feasibility", dot: feasDot },
+                    { id: "deliver", label: "Deliver" },
+                  ]}
+                  value={tab}
+                  onChange={setTab}
+                />
+                <div className="pt-6">
+                  <AnimatePresence mode="wait">
+                    {tab === "brief" && (
+                      <motion.div key="tab-brief" variants={tabContentVariants} initial="initial" animate="animate" exit="exit">
+                        <BriefPane
+                          session={session}
+                          activeId={active}
+                          onActivate={pick}
+                          onConfirm={confirm}
+                          onReopen={reopen}
+                          staggerRows={briefStagger}
+                          flashIds={flashIds}
+                        />
+                      </motion.div>
+                    )}
+                    {tab === "clarify" && (
+                      <motion.div key="tab-clarify" variants={tabContentVariants} initial="initial" animate="animate" exit="exit">
+                        <ClarifyPane session={session} draft={draft} />
+                      </motion.div>
+                    )}
+                    {tab === "tools" && (
+                      <motion.div key="tab-tools" variants={tabContentVariants} initial="initial" animate="animate" exit="exit">
+                        <ToolsPane
+                          session={session}
+                          draft={draft}
+                          whatIfs={whatIfIds}
+                          onWhatIfsChange={setWhatIfIds}
+                          onPropose={(id) => { mut((s) => setSuggestion(s, id, "proposed")); draft.setShowProposal(true); }}
+                          onWithdraw={(id) => mut((s) => setSuggestion(s, id, "quarantined"))}
+                          onClientConfirmed={(id) => {
+                            const sg = session.suggestions.find((x) => x.id === id);
+                            const f = sg ? session.fields.find((x) => x.key === sg.field) : undefined;
+                            mut((s) => clientConfirmed(s, id));
+                            if (f) triggerFlash([f.id]);
+                            showToast("Confirmed into brief", "Client-approved suggestion moved to Confirmed.", "green");
+                          }}
+                        />
+                      </motion.div>
+                    )}
+                    {tab === "feasibility" && (
+                      <motion.div key="tab-feasibility" variants={tabContentVariants} initial="initial" animate="animate" exit="exit">
+                        <FeasibilityPane alerts={feas} onDismiss={(id) => mut((s) => dismissAlert(s, id))} />
+                      </motion.div>
+                    )}
+                    {tab === "deliver" && (
+                      <motion.div key="tab-deliver" variants={tabContentVariants} initial="initial" animate="animate" exit="exit">
+                        <DeliverPane
+                          session={session}
+                          open={r.open}
+                          tool={deliverTool}
+                          onToolChange={setDeliverTool}
+                          prompt={deliverPrompt}
+                          onPromptChange={setDeliverPrompt}
+                          onConfirm={confirm}
+                          onReopen={reopen}
+                          onGoClarify={() => setTab("clarify")}
+                        />
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
+              </motion.div>
+            </motion.div>
+          )}
+        </main>
+      </div>
+      <Footer />
+      <Toast toast={toast} onDismiss={() => setToast(null)} />
+    </div>
+  );
+}

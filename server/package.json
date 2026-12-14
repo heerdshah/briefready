@@ -1,0 +1,12 @@
+{
+  "name": "briefready-server",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Optional AI agent layer for BriefReady. Zero dependencies, Node 18+.",
+  "scripts": {
+    "start": "node index.mjs",
+    "test": "node selftest.mjs",
+    "mock": "node dev/mock-anthropic.mjs"
+  }
+}

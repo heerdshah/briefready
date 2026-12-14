@@ -1,0 +1,5 @@
+Drop your display font here as:
+  BootzyTM.woff2   (preferred)
+  BootzyTM.ttf     (optional)
+src/globals.css already points at /fonts/BootzyTM.woff2. Until the file exists the site
+falls back to Plus Jakarta Sans, then Inter.
