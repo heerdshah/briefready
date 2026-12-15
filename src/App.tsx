@@ -122,6 +122,13 @@ export default function App() {
     return { ok: true };
   }, [auth?.source]);
 
+  const handleAccountDeleted = useCallback(() => {
+    setAuth(null);
+    setSeed("");
+    setPending("");
+    window.location.hash = "#/";
+  }, []);
+
   // Home = the main workspace (the confirmed / unconfirmed brief view)
   const toWorkspace = useCallback(() => {
     if (window.location.hash.startsWith("#/workspace")) window.scrollTo({ top: 0, behavior: "smooth" });
@@ -149,6 +156,7 @@ export default function App() {
           onHome={toWorkspace}
           onWorkspace={toWorkspace}
           onSignOut={out}
+          onAccountDeleted={handleAccountDeleted}
           onUserChanged={(name) => setAuth((prev) => (prev ? { ...prev, user: name } : prev))}
         />
       ) : user ? (

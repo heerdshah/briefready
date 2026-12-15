@@ -708,3 +708,28 @@ export async function purgeTrashCloud(id?: string): Promise<CloudResult> {
     return { ok: true };
   });
 }
+
+/** Clears only the deleted Supabase user's migration marker and in-memory cloud cache. */
+export function clearCloudUserCache(uid: string, username: string): void {
+  const cleanUid = uid.trim();
+  const normUser = username.trim().toLowerCase();
+  if (!cleanUid) return;
+
+  for (const key of Array.from(knownCloudBriefs)) {
+    if (key.startsWith(`${cleanUid}:`)) knownCloudBriefs.delete(key);
+  }
+  if (normUser) inflightMigrations.delete(normUser);
+
+  try {
+    const uidPrefix = `${MIGRATION_MARKER_PREFIX}:${cleanUid}:`;
+    const toRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(uidPrefix)) toRemove.push(k);
+    }
+    if (normUser) toRemove.push(markerKey(cleanUid, username));
+    for (const k of new Set(toRemove)) localStorage.removeItem(k);
+  } catch {
+    /* ignore storage unavailable */
+  }
+}

@@ -18,6 +18,7 @@
  */
 import http from "node:http";
 import { fileURLToPath } from "node:url";
+import { AccountDeleteError, deleteSupabaseAccountByToken } from "./account.mjs";
 import { ReminderSyncError, syncRemindersForUser } from "./reminders.mjs";
 
 export const CORE_IDS = ["deliverable", "deadline", "pages", "features", "budget", "look", "theme", "copy", "images", "logo", "domain", "hosting", "revisions", "wording", "other"];
@@ -149,14 +150,15 @@ function readBody(req) {
 }
 
 export function createApp(cfg) {
-  const cors = { "access-control-allow-origin": cfg.origin, "access-control-allow-methods": "POST, GET, OPTIONS", "access-control-allow-headers": "content-type, authorization" };
+  const cors = { "access-control-allow-origin": cfg.origin, "access-control-allow-methods": "POST, GET, DELETE, OPTIONS", "access-control-allow-headers": "content-type, authorization" };
   const send = (res, status, body) => { res.writeHead(status, { "content-type": "application/json", ...cors }); res.end(JSON.stringify(body)); };
 
   return http.createServer(async (req, res) => {
     const t0 = Date.now();
+    const reqPath = (req.url || "").split("?")[0];
     try {
       if (req.method === "OPTIONS") { res.writeHead(204, cors); return res.end(); }
-      if (req.method === "GET" && req.url === "/health") {
+      if (req.method === "GET" && reqPath === "/health") {
         return send(res, 200, {
           ok: true,
           model: cfg.model,
@@ -164,7 +166,25 @@ export function createApp(cfg) {
           reminders: Boolean(cfg.supabaseUrl && cfg.serviceRoleKey),
         });
       }
-      if (req.method === "POST" && req.url === "/api/reminders/sync") {
+      if (req.method === "DELETE" && reqPath === "/api/account") {
+        const authHeader = typeof req.headers.authorization === "string" ? req.headers.authorization : "";
+        const match = authHeader.match(/^Bearer\s+(.+)$/i);
+        const token = match ? match[1].trim() : "";
+        try {
+          const out = await deleteSupabaseAccountByToken({
+            token,
+            cfg,
+            fetch: cfg.fetch,
+          });
+          return send(res, 200, out);
+        } catch (err) {
+          if (err instanceof AccountDeleteError) {
+            return send(res, err.status, { error: err.code, message: err.message });
+          }
+          return send(res, 502, { error: "account_deletion_failed", message: "Could not delete your account." });
+        }
+      }
+      if (req.method === "POST" && reqPath === "/api/reminders/sync") {
         const authHeader = typeof req.headers.authorization === "string" ? req.headers.authorization : "";
         const match = authHeader.match(/^Bearer\s+(.+)$/i);
         const token = match ? match[1].trim() : "";
@@ -206,7 +226,7 @@ export function createApp(cfg) {
     } catch {
       return send(res, 502, { error: "upstream_failed" });
     } finally {
-      console.log(`${req.method} ${req.url} ${res.statusCode} ${Date.now() - t0}ms`); // never log bodies
+      console.log(`${req.method} ${reqPath} ${res.statusCode} ${Date.now() - t0}ms`); // never log bodies
     }
   });
 }
