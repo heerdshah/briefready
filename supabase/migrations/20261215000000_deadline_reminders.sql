@@ -295,14 +295,16 @@ $$;
 -- Composite parent key permits a database-enforced project/user ownership FK.
 -- The existing brief id is already unique, so this is a compatible additive key.
 do $$
+declare
+  v_index_oid oid := to_regclass('public.briefready_briefs_id_user_uidx');
 begin
-  if to_regclass('public.briefready_briefs_id_user_uidx') is not null
+  if v_index_oid is not null
      and (
-       pg_get_indexdef(to_regclass('public.briefready_briefs_id_user_uidx'))
+       coalesce(pg_get_indexdef(v_index_oid), '')
          !~* '^CREATE UNIQUE INDEX briefready_briefs_id_user_uidx ON (public\.)?briefs USING btree \(id, user_id\)$'
        or not exists (
          select 1 from pg_index
-         where indexrelid = 'public.briefready_briefs_id_user_uidx'::regclass
+         where indexrelid = v_index_oid
            and indisunique and indisvalid and indisready
        )
      ) then
