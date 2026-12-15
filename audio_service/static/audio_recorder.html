@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BriefReady Audio Capture</title>
+  <style>
+    :root {
+      --bg: #f8f5ef;
+      --card: #ffffff;
+      --ink: #1f1b18;
+      --muted: #6f675f;
+      --line: #e4ddd3;
+      --orange: #e8622a;
+      --red: #dc2626;
+      --sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px;
+      font-family: var(--sans);
+      background: var(--bg);
+      color: var(--ink);
+    }
+    .wrap {
+      max-width: 720px;
+      margin: 0 auto;
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      padding: 22px;
+    }
+    h1 { margin: 0 0 4px; font-size: 20px; }
+    p.sub { margin: 0 0 16px; color: var(--muted); font-size: 13.5px; }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      margin-bottom: 10px;
+    }
+    button, select {
+      border: 1px solid var(--line);
+      background: #fff;
+      color: var(--ink);
+      padding: 8px 13px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.primary {
+      background: var(--ink);
+      border-color: var(--ink);
+      color: #fff;
+    }
+    button.recording {
+      background: #fee2e2;
+      border-color: var(--red);
+      color: #b91c1c;
+    }
+    .dropzone {
+      border: 1.5px dashed var(--line);
+      border-radius: 12px;
+      padding: 12px 14px;
+      font-size: 13px;
+      color: var(--muted);
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .dropzone:hover, .dropzone.dragover {
+      border-color: var(--orange);
+      color: var(--ink);
+      background: #fff7f3;
+    }
+    .status {
+      font-size: 12.5px;
+      color: var(--muted);
+      margin: 8px 0 12px;
+      min-height: 18px;
+    }
+    .status.error { color: var(--red); }
+    textarea {
+      width: 100%;
+      min-height: 140px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 12px;
+      font-family: var(--sans);
+      font-size: 14px;
+      line-height: 1.6;
+      resize: vertical;
+      outline: none;
+    }
+    textarea:focus { border-color: var(--orange); }
+    .footer-row {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>BriefReady Audio Capture</h1>
+    <p class="sub">Drop or upload an audio file (.mp3, .wav, .m4a, .ogg, .webm) to transcribe locally.</p>
+
+    <div class="controls">
+      <div id="dropzone" class="dropzone" tabindex="0">📁 Drop or Upload Audio</div>
+      <input id="fileInput" type="file" class="hidden" accept=".mp3,.wav,.m4a,.ogg,.webm,audio/*" />
+    </div>
+
+    <div id="statusLine" class="status">Ready to upload audio.</div>
+
+    <textarea id="transcriptBox" placeholder="Transcribed client brief will appear here..."></textarea>
+
+    <div class="footer-row">
+      <button type="button" id="clearBtn">Clear</button>
+      <button type="button" id="copyBtn" class="primary">Copy Transcript</button>
+    </div>
+  </div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    let mediaRecorder = null;
+    let mediaStream = null;
+    let chunks = [];
+    let isRecording = false;
+    let timerId = null;
+    let startMs = 0;
+
+    function fmt(ms) {
+      const s = Math.max(0, Math.floor(ms / 1000));
+      return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+    }
+
+    function setStatus(msg, isError = false) {
+      $('statusLine').textContent = msg;
+      $('statusLine').className = isError ? 'status error' : 'status';
+    }
+
+    function stopStream() {
+      if (mediaStream) {
+        mediaStream.getTracks().forEach((t) => t.stop());
+        mediaStream = null;
+      }
+    }
+
+    function pickMime() {
+      if (!window.MediaRecorder || typeof MediaRecorder.isTypeSupported !== 'function') return '';
+      return ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/ogg'].find((m) =>
+        MediaRecorder.isTypeSupported(m)
+      ) || '';
+    }
+
+    async function sendAudio(fileOrBlob, filename, pendingMsg) {
+      const fd = new FormData();
+      fd.append('file', fileOrBlob, filename);
+      fd.append('language', 'auto');
+
+      setStatus(pendingMsg);
+      try {
+        const res = await fetch('/api/audio/transcribe', { method: 'POST', body: fd });
+        const raw = await res.text();
+        let data = {};
+        try { data = raw ? JSON.parse(raw) : {}; } catch (_) { data = { detail: raw }; }
+        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+
+        const text = (data.transcript || '').trim();
+        if (text) {
+          const prev = $('transcriptBox').value.trim();
+          $('transcriptBox').value = prev ? `${prev} ${text}` : text;
+          setStatus(`Transcribed (${data.detected_language || 'auto'}). Ready to copy or edit.`);
+          if (window.parent && window.parent !== window) {
+            window.parent.postMessage({ type: 'briefready-audio-transcript', transcript: text }, '*');
+          }
+        } else {
+          setStatus('No speech detected in audio.');
+        }
+      } catch (err) {
+        setStatus(err.message || 'Transcription request failed', true);
+      } finally {
+        $('fileInput').value = '';
+      }
+    }
+
+    $('dropzone').onclick = () => $('fileInput').click();
+    $('dropzone').onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('fileInput').click(); } };
+    $('fileInput').onchange = (e) => { const f = e.target.files?.[0]; if (f) sendAudio(f, f.name, 'Transcribing audio...'); };
+    $('dropzone').ondragover = (e) => { e.preventDefault(); $('dropzone').classList.add('dragover'); };
+    $('dropzone').ondragleave = () => $('dropzone').classList.remove('dragover');
+    $('dropzone').ondrop = (e) => {
+      e.preventDefault();
+      $('dropzone').classList.remove('dragover');
+      const f = e.dataTransfer?.files?.[0];
+      if (f) sendAudio(f, f.name, 'Transcribing audio...');
+    };
+
+    $('clearBtn').onclick = () => { $('transcriptBox').value = ''; setStatus('Cleared.'); };
+    $('copyBtn').onclick = async () => {
+      if (!$('transcriptBox').value.trim()) return;
+      await navigator.clipboard.writeText($('transcriptBox').value);
+      const old = $('copyBtn').textContent;
+      $('copyBtn').textContent = 'Copied!';
+      setTimeout(() => { $('copyBtn').textContent = old; }, 1200);
+    };
+  </script>
+</body>
+</html>
