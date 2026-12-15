@@ -15,12 +15,14 @@ interface Sample { msg: string; replies?: string[]; done?: boolean; daysAgo: num
 /** Sample briefs, so a demo account has some history the first time it is opened. */
 const SAMPLES: Record<string, Sample[]> = {
   demo_freelancer: [
-    { msg: "Hi, I need a short film on the theme of nature. Need it by end of day. Budget is flexible.", replies: ["It should be around 2 minutes and we will post it on Instagram."], daysAgo: 2 },
+    { msg: "Hi, I need a short film on the theme of nature. Need it by end of day. Budget is flexible.", replies: ["It should be around 2 minutes and we will post it on Instagram."], daysAgo: 1 },
+    { msg: "I need a poster for our college fest, deadline is today.", daysAgo: 0 },
     { msg: "Build a modern website quickly", daysAgo: 1 },
   ],
   demo_studio: [
     { msg: "I need an online store for my 3 products, under 4 pages, Razorpay please. My logo is ready. Budget by Friday. Call +91 98765 43210.", done: true, daysAgo: 4 },
     { msg: "Jaldi chahiye ek simple logo, modern sa", daysAgo: 1 },
+    { msg: "Please design a landing page for my bakery. I need it by tomorrow.", daysAgo: 0 },
   ],
 };
 

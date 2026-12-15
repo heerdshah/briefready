@@ -1,8 +1,9 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { useEffect, useState } from "react";
+import type { AuthSource } from "../lib/auth";
 import HeroAnimation from "./HeroAnimation";
 import Footer from "./Footer";
-import Navbar, { NavButton, NavLink } from "./Navbar";
+import Navbar, { MobileMenu, NavButton, NavLink } from "./Navbar";
 import AuthCard from "./AuthCard";
 
 const STEPS: [string, string][] = [
@@ -24,7 +25,7 @@ export default function Landing({
   authFocus,
 }: {
   onEnter: (brief: string) => void;
-  onAuthed: (user: string) => void;
+  onAuthed: (user: string, source: AuthSource) => void;
   authFocus: number;
 }) {
   const [authOpen, setAuthOpen] = useState(false);
@@ -45,8 +46,11 @@ export default function Landing({
   return (
     <div className="br-canvas flex min-h-screen flex-col">
       <Navbar onHome={toTop}>
-        <NavLink onClick={toHow}>How it works</NavLink>
-        <NavButton onClick={() => onEnter("")}>Open workspace</NavButton>
+        <div className="hidden items-center gap-5 sm:flex">
+          <NavLink onClick={toHow}>How it works</NavLink>
+          <NavButton onClick={() => onEnter("")}>Open workspace</NavButton>
+        </div>
+        <MobileMenu items={[{ label: "How it works", onClick: toHow }, { label: "Open workspace", onClick: () => onEnter(""), primary: true }]} />
       </Navbar>
 
       {/* Hero: the full-size opening animation. The soft gradient at the bottom tells visitors there is more below. */}

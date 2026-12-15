@@ -2,6 +2,7 @@ import { fromAi, type AiFinding } from "./ai";
 import { contextHits, deadlineFromContext, findContextAmbiguities, hasDatePhrase, preferenceTarget, taskPlan } from "./context";
 import { ASSET_RULES, COMPLEX, CORE, CORE_RULES, EXTRA, SUGGEST, TRIGGERS, VAGUE, daysFrom, type Template } from "./lexicon";
 import { PREF_KEYS, extractOther, extractPrefs, extractWording, mergePrefs, prefValue, sepFor, type PrefHit } from "./prefs";
+import { semanticFeasibility } from "./feasibility";
 import { redact } from "./redact";
 import { maskQuoted } from "./text";
 import { spansOf, type Alert, type Field, type Hit, type Session, type Span, type Suggestion } from "./types";
@@ -105,6 +106,18 @@ export function feasibility(fields: Field[], text: string, dismissed: string[] =
       });
     }
   }
+
+  // reasoned workload / scope / budget / dependency findings; they replace the older coarse timeline checks they cover
+  const semantic = semanticFeasibility(text, { skipProduct: alerts.some((a) => a.id === "feas_big") });
+  if (semantic.some((a) => a.risk?.category === "Timeline" || a.risk?.category === "Scope")) {
+    for (let i = alerts.length - 1; i >= 0; i--) if (alerts[i].id === "feas_tight" || alerts[i].id === "feas_pages") alerts.splice(i, 1);
+  }
+  // "100 social media posts" is a workload, not a social-network product: drop the coarse warning when a reasoned one covers its words
+  if (big && semantic.some((a) => a.risk && a.risk.quote.toLowerCase().includes(big[0].toLowerCase()))) {
+    const i = alerts.findIndex((a) => a.id === "feas_big");
+    if (i >= 0) alerts.splice(i, 1);
+  }
+  alerts.push(...semantic);
 
   const revisions = get("revisions");
   const unboundedRevisionRequest = text.match(/\b(?:unlimited|no limits?|no cap)\s+(?:rounds? of\s+)?revisions?\b|\bno limit on revisions?\b|\b(?:revisions?|revision rounds?)\b[^.!?;,]{0,50}\b(?:until|till)\s+(?:i(?:'m| am)|we(?:'re| are)|you(?:'re| are))\s+(?:completely\s+)?satisfied\b/i);

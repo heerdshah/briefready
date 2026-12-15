@@ -10,7 +10,7 @@ import { spansOf, type Alert, type Field, type Hit, type ReplyReport, type Sessi
 const patch = (s: Session, id: string, p: Partial<Field>): Session => ({ ...s, fields: s.fields.map((f) => (f.id === id ? { ...f, ...p } : f)) });
 const refresh = (s: Session): Session => ({
   ...s,
-  alerts: [...s.alerts.filter((a) => a.kind !== "feasibility"), ...feasibility(s.fields, s.messages.map((m) => m.text).join("\n"), s.dismissed ?? [])],
+  alerts: [...s.alerts.filter((a) => a.kind !== "feasibility"), ...feasibility(s.fields, [s.analysisText ?? s.messages[0]?.text ?? "", ...s.messages.slice(1).map((m) => m.text)].join("\n"), s.dismissed ?? [])],
 });
 
 /** "by Friday" and "Friday", "within 2 days" and "2 days" are the same answer. */
@@ -49,7 +49,7 @@ function prepareReconcileContext(s: Session, reply: string, ai: AiFinding[]) {
 }
 
 function extractStatements(s: Session, clean: string, reply: string, q: ReturnType<typeof maskQuoted>, msgId: string, aiR: ReturnType<typeof fromAi>) {
-  const taskHits = contextHits(clean, msgId, taskPlan(s.messages[0]?.text ?? ""));
+  const taskHits = contextHits(clean, msgId, taskPlan(s.analysisText ?? s.messages[0]?.text ?? ""));
   const hits: Record<string, Hit> = { ...aiR.hits, ...extractCore(clean, msgId), ...taskHits };
   if (hasDatePhrase(clean)) {
     const deadline = deadlineFromContext(clean, msgId);
@@ -280,7 +280,7 @@ export const reopenField = (s: Session, id: string): Session => {
   if (!cur) return s;
   if (cur.key in EXTRA) return refresh({ ...s, fields: s.fields.filter((f) => f.id !== id) });
   if (cur.group === "hidden") return refresh(patch(s, id, { status: "tbc", value: undefined, source: undefined }));
-  const base = analyze(s.messages[0].text).fields.find((f) => f.id === id);
+  const base = analyze(s.analysisText ?? s.messages[0].text).fields.find((f) => f.id === id);
   const clear = { value: undefined, source: undefined, meta: undefined, quote: undefined, span: undefined, spans: undefined, quotes: undefined, likes: undefined, avoids: undefined, why: undefined };
   if (base && base.status === "unclear") {
     return refresh(patch(s, id, { ...clear, status: "unclear", quote: base.quote, span: base.span, why: base.why, ask: base.ask, askCasual: base.askCasual }));

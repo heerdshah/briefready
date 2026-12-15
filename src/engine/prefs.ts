@@ -59,7 +59,7 @@ const TERMS: Term[] = [
 ];
 
 /* ---------- polarity: does the client want it, or not want it? ---------- */
-const NEG = /\b(?:don'?t|dont|do not|doesn'?t|never|no|not|avoid|without|hate|dislike|skip|nothing|nahi|nahin|nhi|mat)\b/gi;
+const NEG = /\b(?:don'?t|dont|do not|doesn'?t|shouldn'?t|mustn'?t|isn'?t|aren'?t|won'?t|can'?t|cannot|wouldn'?t|never|no|not|avoid|remove|delete|drop|omit|exclude|abandon|get rid of|leave out|without|hate|dislike|skip|nothing|nahi|nahin|nhi|mat)\b/gi;
 const NEUTRAL = /\b(?:maybe|perhaps|might|not sure|unsure|don'?t know|dont know|no idea|don'?t mind|dont mind|doesn'?t matter|no problem|fine with|ok(?:ay)? with|either)\b/i;
 const FREE_STOP = new Set("the a an this that same new good nice great best whole overall any your my our their its whatever similar such particular specific certain other different old current existing final perfect proper real right better more most little big small only exact".split(" "));
 
@@ -168,7 +168,7 @@ export function extractWording(text: string, masked: { text: string; quoted: Quo
 }
 
 /* ---------- catch-all: any other explicit requirement, kept exactly as the client wrote it ---------- */
-const REQ_CUE = /\b(?:want|wants|need|needs|must|should|require[sd]?|please|pls|make sure|ensure|add|include|keep|use|put|show|display|chahiye|chahie|karna|rakhna|dena)\b/i;
+const REQ_CUE = /\b(?:want|wants|need|needs|must|should|require[sd]?|please|pls|make sure|ensure|add|include|keep|use|put|show|display|chahiye|chahie|karna|rakhna|dena|do not|don'?t|never|avoid)\b/i;
 
 export function extractOther(masked: string, text: string, msgId: string, used: Span[]): Record<string, PrefHit> {
   const likes: Pref[] = [];

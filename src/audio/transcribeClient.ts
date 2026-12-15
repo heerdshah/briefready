@@ -3,6 +3,8 @@ export type AudioLanguageMode = "auto" | "en" | "hi";
 export interface TranscribeResponse {
   transcript: string;
   detected_language: string;
+  original_transcript: string;
+  quality_flags: string[];
 }
 
 export interface TranscribeOptions {
@@ -44,5 +46,7 @@ export async function transcribeAudioFile(
   return {
     transcript: typeof parsed.transcript === "string" ? parsed.transcript.trim() : "",
     detected_language: typeof parsed.detected_language === "string" ? parsed.detected_language : "auto",
+    original_transcript: typeof parsed.original_transcript === "string" ? parsed.original_transcript.trim() : "",
+    quality_flags: Array.isArray(parsed.quality_flags) ? parsed.quality_flags.filter((f): f is string => typeof f === "string") : [],
   };
 }

@@ -3,7 +3,16 @@ import { useCallback, useEffect, useState } from "react";
 import AccountPage from "./components/AccountPage";
 import Landing from "./components/Landing";
 import Workspace from "./components/workspace/Workspace";
-import { getUser, signOut } from "./lib/auth";
+import {
+  displayNameForSupabaseUser,
+  getUser,
+  signOut,
+  signOutLocal,
+  type AuthSession,
+  type AuthSource,
+  type SignOutResult,
+} from "./lib/auth";
+import { supabase } from "./lib/supabase";
 
 type View = "home" | "workspace" | "account";
 const read = (): View => {
@@ -13,10 +22,12 @@ const read = (): View => {
 
 export default function App() {
   const [view, setView] = useState<View>(read);
-  const [user, setUser] = useState<string | null>(getUser);
+  const [auth, setAuth] = useState<AuthSession | null>(null);
+  const [authReady, setAuthReady] = useState(false);
   const [seed, setSeed] = useState("");
   const [pending, setPending] = useState("");   // a pasted message waiting for the visitor to sign in
   const [authFocus, setAuthFocus] = useState(0); // bumps whenever something sends the visitor to the sign-in box
+  const user = auth?.user ?? null;
 
   useEffect(() => {
     const on = () => { setView(read()); window.scrollTo(0, 0); };
@@ -24,16 +35,56 @@ export default function App() {
     return () => window.removeEventListener("hashchange", on);
   }, []);
 
+  useEffect(() => {
+    let active = true;
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      if (!active) return;
+      if (session?.user) {
+        setAuth({ user: displayNameForSupabaseUser(session.user), source: "supabase" });
+        return;
+      }
+      if (event === "SIGNED_OUT") {
+        setAuth((prev) => (prev?.source === "demo" ? prev : null));
+      }
+    });
+
+    (async () => {
+      try {
+        const { data } = await supabase.auth.getSession();
+        if (!active) return;
+        if (data.session?.user) {
+          setAuth({ user: displayNameForSupabaseUser(data.session.user), source: "supabase" });
+        } else {
+          const demoUser = getUser();
+          setAuth(demoUser ? { user: demoUser, source: "demo" } : null);
+        }
+      } catch {
+        if (!active) return;
+        const demoUser = getUser();
+        setAuth(demoUser ? { user: demoUser, source: "demo" } : null);
+      } finally {
+        if (active) setAuthReady(true);
+      }
+    })();
+
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, []);
+
   // Signed out: only the landing page with the sign-in box is reachable (signing in is compulsory).
   // Signed in: the landing page is not reachable. "Home" is the workspace; to see the landing page again, sign out.
   useEffect(() => {
+    if (!authReady) return;
     if (!user && view !== "home") {
       window.location.hash = "#/";
       setAuthFocus((n) => n + 1);
     } else if (user && view === "home") {
       window.location.replace("#/workspace");
     }
-  }, [view, user]);
+  }, [authReady, view, user]);
 
   const open = useCallback((brief: string) => {
     if (!user) {
@@ -46,20 +97,30 @@ export default function App() {
     window.location.hash = "#/workspace";
   }, [user]);
 
-  const authed = useCallback((name: string) => {
-    setUser(name);
+  const authed = useCallback((name: string, source: AuthSource) => {
+    setAuth({ user: name, source });
     setSeed(pending);
     setPending("");
     window.location.hash = "#/workspace";
   }, [pending]);
 
-  const out = useCallback(() => {
-    signOut();
-    setUser(null);
+  const out = useCallback(async (): Promise<SignOutResult> => {
+    if (auth?.source === "demo") {
+      signOutLocal();
+      setAuth(null);
+      setSeed("");
+      setPending("");
+      window.location.hash = "#/";
+      return { ok: true };
+    }
+    const res = await signOut();
+    if (!res.ok) return res;
+    setAuth(null);
     setSeed("");
     setPending("");
     window.location.hash = "#/";
-  }, []);
+    return { ok: true };
+  }, [auth?.source]);
 
   // Home = the main workspace (the confirmed / unconfirmed brief view)
   const toWorkspace = useCallback(() => {
@@ -68,12 +129,38 @@ export default function App() {
   }, []);
   const toAccount = useCallback(() => { window.location.hash = "#/account"; }, []);
 
+  if (!authReady) {
+    return (
+      <div className="br-canvas grid min-h-screen place-items-center px-5" role="status" aria-live="polite">
+        <div className="text-center">
+          <p className="br-display text-[32px] font-bold">BriefReady</p>
+          <p className="mt-2 text-[13.5px] text-[color:var(--br-ink)]/55">Restoring session...</p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <MotionConfig reducedMotion="user">
       {user && view === "account" ? (
-        <AccountPage user={user} onHome={toWorkspace} onWorkspace={toWorkspace} onSignOut={out} onUserChanged={setUser} />
+        <AccountPage
+          user={user}
+          authSource={auth?.source ?? "demo"}
+          onHome={toWorkspace}
+          onWorkspace={toWorkspace}
+          onSignOut={out}
+          onUserChanged={(name) => setAuth((prev) => (prev ? { ...prev, user: name } : prev))}
+        />
       ) : user ? (
-        <Workspace key={user} user={user} seed={seed} onSeedUsed={() => setSeed("")} onHome={toWorkspace} onAccount={toAccount} />
+        <Workspace
+          key={`${user}:${auth?.source ?? "demo"}`}
+          user={user}
+          authSource={auth?.source ?? "demo"}
+          seed={seed}
+          onSeedUsed={() => setSeed("")}
+          onHome={toWorkspace}
+          onAccount={toAccount}
+        />
       ) : (
         <Landing onEnter={open} onAuthed={authed} authFocus={authFocus} />
       )}

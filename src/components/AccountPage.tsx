@@ -3,14 +3,28 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { briefMarkdown } from "../engine/compose";
 import { copyText, downloadPdf } from "../lib/exportBrief";
 import { DUR, EASE_SMOOTH } from "../lib/motion";
+import type { AuthSource, SignOutResult } from "../lib/auth";
+import {
+  duplicateBriefCloud,
+  fetchHistoryAndTrashCloud,
+  isTrashExpired,
+  purgeTrashCloud,
+  renameBriefCloud,
+  restoreBriefCloud,
+  setCurrentBriefCloud,
+  softDeleteBriefCloud,
+  toggleDoneCloud,
+  toggleStarCloud,
+} from "../lib/cloudStorage";
 import {
   deleteHistory, duplicateHistory, listHistory, listTrash, onHistoryChange, purgeTrash, renameHistory, restoreHistory,
   saveCurrent, toggleDone, toggleStar, TRASH_DAYS, type HistoryItem, type TrashItem,
 } from "../lib/storage";
 import AccountSettings from "./account/AccountSettings";
 import {
-  BOX, FIELD, IconClose, IconCopy, IconExport, IconPencil, IconRestore, IconSearch, IconStar, IconTrash, IconButton, IconGear, IconHistory, IconSignOut, PILL, PILL_SOLID, Toaster, type Toast,
+  BOX, FIELD, IconClose, IconCopy, IconExport, IconPencil, IconRestore, IconSearch, IconStar, IconTrash, IconButton, IconBell, IconGear, IconHistory, IconSignOut, ConfirmDialog, PILL, PILL_SOLID, Toaster, type Toast,
 } from "./account/bits";
+import { noticesFor, type Notice } from "../lib/deadlines";
 import Footer from "./Footer";
 import Navbar, { NavPills } from "./Navbar";
 
@@ -18,7 +32,7 @@ const stamp = (t: number) =>
   new Date(t).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
 
 type Filter = "all" | "open" | "done" | "starred";
-type Tab = "history" | "trash" | "settings";
+type Tab = "history" | "trash" | "notifications" | "settings";
 type Sort = "updated" | "newest" | "oldest" | "status";
 
 const shortDate = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString(undefined, { day: "numeric", month: "short" });
@@ -61,22 +75,57 @@ function MessageCard({ label, tone, at, text }: { label: string; tone: string; a
   );
 }
 
+const BADGE: Record<Notice["kind"], { label: string; cls: string }> = {
+  upcoming: { label: "Upcoming", cls: "bg-[rgba(242,100,48,0.14)] text-[#b4501f]" },
+  urgent: { label: "Urgent", cls: "bg-[rgba(220,60,60,0.14)] text-[#c23a3a]" },
+  overdue: { label: "Overdue", cls: "bg-[rgba(220,60,60,0.14)] text-[#c23a3a]" },
+};
+
+function NoticeCard({ n, onOpen, onDone }: { n: Notice; onOpen: () => void; onDone: () => void }) {
+  const b = BADGE[n.kind];
+  const heading =
+    n.kind === "overdue" ? "Overdue task"
+    : n.hoursLeft ? `Task due in ${n.hoursLeft} hour${n.hoursLeft === 1 ? "" : "s"}`
+    : n.kind === "urgent" ? "Task due today"
+    : "Task due tomorrow";
+  const clientMessage = n.item.session.messages[0]?.text ?? n.item.title;
+  return (
+    <div>
+      <div className="flex items-start justify-between gap-3">
+        <p className="min-w-0 text-[16px] font-bold">{heading}</p>
+        <span className={`shrink-0 rounded-full px-3 py-0.5 text-[12.5px] font-bold ${b.cls}`}>{b.label}</span>
+      </div>
+      <p className="mt-1.5 line-clamp-3 text-[15px] leading-relaxed text-[color:var(--br-ink)]/85">{clientMessage}</p>
+      <div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-2">
+        <button type="button" onClick={onOpen} className="text-[14.5px] font-semibold text-[color:var(--br-orange)] underline decoration-transparent decoration-2 underline-offset-[5px] transition-[text-decoration-color] duration-200 hover:decoration-[color:var(--br-orange)]">Open in workspace</button>
+        <button type="button" onClick={onDone} className="text-[14.5px] font-semibold text-[color:var(--br-violet-deep)] underline decoration-transparent decoration-2 underline-offset-[5px] transition-[text-decoration-color] duration-200 hover:decoration-[color:var(--br-violet-deep)]">Mark as complete</button>
+      </div>
+    </div>
+  );
+}
+
 /** Full-page user view: who is signed in, the history box, recently deleted, and settings. */
 export default function AccountPage({
   user,
+  authSource,
   onHome,
   onWorkspace,
   onSignOut,
   onUserChanged,
 }: {
   user: string;
+  authSource: AuthSource;
   onHome: () => void;
   onWorkspace: () => void;
-  onSignOut: () => void;
+  onSignOut: () => Promise<SignOutResult> | void;
   onUserChanged: (name: string) => void;
 }) {
-  const [items, setItems] = useState<HistoryItem[]>(() => listHistory(user));
-  const [trash, setTrash] = useState<TrashItem[]>(() => listTrash(user));
+  const isCloud = authSource === "supabase";
+  const [items, setItems] = useState<HistoryItem[]>(() => (isCloud ? [] : listHistory(user)));
+  const [trash, setTrash] = useState<TrashItem[]>(() => (isCloud ? [] : listTrash(user)));
+  const [cloudLoading, setCloudLoading] = useState<boolean>(() => isCloud);
+  const [cloudError, setCloudError] = useState<string | null>(null);
+  const [navigating, setNavigating] = useState(false);
   const [tab, setTab] = useState<Tab>("history");
   const [filter, setFilter] = useState<Filter>("all");
   const [sort, setSort] = useState<Sort>("updated");
@@ -85,17 +134,49 @@ export default function AccountPage({
   const [to, setTo] = useState("");
   const [open, setOpen] = useState<Record<string, boolean>>({}); // follow-ups stay hidden until "Show messages" is clicked
   const [editing, setEditing] = useState<{ id: string; value: string } | null>(null);
+  const [confirm, setConfirm] = useState<"empty" | "item" | "signout" | null>(null);
+  const [deleteId, setDeleteId] = useState<string | null>(null);
   const [sortOpen, setSortOpen] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [dateOpen, setDateOpen] = useState(false);
   const [menu, setMenu] = useState<string | null>(null);         // which brief's export menu is open
   const [toast, setToast] = useState<Toast | null>(null);
   const timer = useRef<number | undefined>(undefined);
 
+  const say = useCallback((msg: string, action?: Toast["action"]) => {
+    window.clearTimeout(timer.current);
+    setToast({ id: Date.now(), msg, action });
+    timer.current = window.setTimeout(() => setToast(null), action ? 7000 : 3500);
+  }, []);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+
   useEffect(() => {
-    const refresh = () => { setItems(listHistory(user)); setTrash(listTrash(user)); };
-    refresh();
-    return onHistoryChange(refresh);
-  }, [user]);
+    if (!isCloud) {
+      setCloudLoading(false);
+      setCloudError(null);
+      const refresh = () => { setItems(listHistory(user)); setTrash(listTrash(user)); };
+      refresh();
+      return onHistoryChange(refresh);
+    }
+
+    let cancelled = false;
+    setCloudLoading(true);
+    setCloudError(null);
+    fetchHistoryAndTrashCloud(user).then((res) => {
+      if (cancelled) return;
+      setCloudLoading(false);
+      if (!res.ok) {
+        setCloudError(res.error);
+        return;
+      }
+      setItems(res.data.history);
+      setTrash(res.data.trash);
+      if (res.data.migrationError) say(res.data.migrationError);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isCloud, say, user]);
 
   useEffect(() => {
     if (!sortOpen) return;
@@ -114,13 +195,6 @@ export default function AccountPage({
     document.addEventListener("keydown", esc);
     return () => { document.removeEventListener("click", close); document.removeEventListener("keydown", esc); };
   }, [menu]);
-
-  const say = useCallback((msg: string, action?: Toast["action"]) => {
-    window.clearTimeout(timer.current);
-    setToast({ id: Date.now(), msg, action });
-    timer.current = window.setTimeout(() => setToast(null), action ? 7000 : 3500);
-  }, []);
-  useEffect(() => () => window.clearTimeout(timer.current), []);
 
   const done = items.filter((i) => i.done).length;
   const starred = items.filter((i) => i.starred).length;
@@ -150,25 +224,152 @@ export default function AccountPage({
   const filtering = query.trim() !== "" || from !== "" || to !== "" || filter !== "all";
   const clearFilters = () => { setQuery(""); setFrom(""); setTo(""); setFilter("all"); setDateOpen(false); };
 
-  const openBrief = (it: HistoryItem) => { saveCurrent(user, it.id, it.session); onWorkspace(); };
-  const newBrief = () => { saveCurrent(user, null, null); onWorkspace(); };
-
-  const remove = (it: HistoryItem) => {
-    deleteHistory(user, it.id);
-    say("Moved to Recently deleted", { label: "Undo", run: () => restoreHistory(user, it.id) });
+  const openBrief = async (it: HistoryItem) => {
+    if (!isCloud) { saveCurrent(user, it.id, it.session); onWorkspace(); return; }
+    if (navigating) return;
+    setNavigating(true);
+    const res = await setCurrentBriefCloud(user, it.id, it.session);
+    setNavigating(false);
+    if (!res.ok) { say(res.error); return; }
+    onWorkspace();
   };
-  const copy = (it: HistoryItem) => {
-    duplicateHistory(user, it.id);
+  const newBrief = async () => {
+    if (!isCloud) { saveCurrent(user, null, null); onWorkspace(); return; }
+    if (navigating) return;
+    setNavigating(true);
+    const res = await setCurrentBriefCloud(user, null, null);
+    setNavigating(false);
+    if (!res.ok) { say(res.error); return; }
+    onWorkspace();
+  };
+
+  const handleToggleDone = async (id: string, doneMessage?: string) => {
+    if (!isCloud) {
+      toggleDone(user, id);
+      if (doneMessage) say(doneMessage);
+      return;
+    }
+    const target = items.find((i) => i.id === id);
+    if (!target) return;
+    setItems((prev) => prev.map((i) => (i.id === id ? { ...i, done: !target.done } : i)));
+    const res = await toggleDoneCloud(id, !target.done);
+    if (!res.ok) {
+      setItems((prev) => prev.map((i) => (i.id === id ? target : i)));
+      say(res.error);
+      return;
+    }
+    setItems((prev) => prev.map((i) => (i.id === id ? res.data : i)));
+    if (doneMessage) say(doneMessage);
+  };
+
+  const handleToggleStar = async (id: string) => {
+    if (!isCloud) { toggleStar(user, id); return; }
+    const target = items.find((i) => i.id === id);
+    if (!target) return;
+    setItems((prev) => prev.map((i) => (i.id === id ? { ...i, starred: !target.starred } : i)));
+    const res = await toggleStarCloud(id, !target.starred);
+    if (!res.ok) {
+      setItems((prev) => prev.map((i) => (i.id === id ? target : i)));
+      say(res.error);
+      return;
+    }
+    setItems((prev) => prev.map((i) => (i.id === id ? res.data : i)));
+  };
+
+  const handleRestore = async (id: string) => {
+    const target = trash.find((i) => i.id === id);
+    if (target && isTrashExpired(target.deletedAt)) {
+      say("This brief has passed the 30-day retention period and can no longer be restored.");
+      return;
+    }
+    if (!isCloud) {
+      restoreHistory(user, id);
+      say("Brief restored to History");
+      return;
+    }
+    const res = await restoreBriefCloud(id);
+    if (!res.ok) {
+      say(res.error);
+      return;
+    }
+    setTrash((prev) => prev.filter((i) => i.id !== id));
+    setItems((prev) => [res.data, ...prev.filter((i) => i.id !== id)]);
+    say("Brief restored to History");
+  };
+
+  const handlePurge = async (id?: string) => {
+    if (!isCloud) {
+      purgeTrash(user, id);
+      say(id ? "Brief permanently deleted" : "Recently deleted cleared");
+      return;
+    }
+    const res = await purgeTrashCloud(id);
+    if (!res.ok) {
+      say(res.error);
+      return;
+    }
+    setTrash((prev) => (id ? prev.filter((i) => i.id !== id) : []));
+    say(id ? "Brief permanently deleted" : "Recently deleted cleared");
+  };
+
+  const remove = async (it: HistoryItem) => {
+    if (!isCloud) {
+      deleteHistory(user, it.id);
+      say("Moved to Recently deleted", { label: "Undo", run: () => restoreHistory(user, it.id) });
+      return;
+    }
+    const res = await softDeleteBriefCloud(it.id);
+    if (!res.ok) {
+      say(res.error);
+      return;
+    }
+    setItems((prev) => prev.filter((i) => i.id !== it.id));
+    setTrash((prev) => [res.data, ...prev.filter((i) => i.id !== it.id)]);
+    say("Moved to Recently deleted", { label: "Undo", run: () => void handleRestore(it.id) });
+  };
+  const copy = async (it: HistoryItem) => {
+    if (!isCloud) {
+      duplicateHistory(user, it.id);
+      say("Copy created. It is in your history.");
+      return;
+    }
+    const res = await duplicateBriefCloud(it);
+    if (!res.ok) {
+      say(res.error);
+      return;
+    }
+    setItems((prev) => [res.data, ...prev]);
     say("Copy created. It is in your history.");
   };
-  const commitRename = () => {
-    if (editing) renameHistory(user, editing.id, editing.value);
+  const commitRename = async () => {
+    if (!editing) return;
+    if (!isCloud) {
+      renameHistory(user, editing.id, editing.value);
+      setEditing(null);
+      return;
+    }
+    const { id, value } = editing;
     setEditing(null);
+    const title = value.trim().slice(0, 120);
+    if (!title) return;
+    const prevItem = items.find((i) => i.id === id);
+    if (prevItem && prevItem.title === title && prevItem.renamed) return;
+    setItems((prev) => prev.map((i) => (i.id === id ? { ...i, title, renamed: true } : i)));
+    const res = await renameBriefCloud(id, title);
+    if (!res.ok) {
+      if (prevItem) setItems((prev) => prev.map((i) => (i.id === id ? prevItem : i)));
+      say(res.error);
+      return;
+    }
+    setItems((prev) => prev.map((i) => (i.id === id ? res.data : i)));
   };
+
+  const notices = useMemo(() => noticesFor(items), [items]);
 
   const sections: [Tab, string, JSX.Element, number?][] = [
     ["history", "History", <IconHistory key="h" />, items.length],
     ["trash", "Recently deleted", <IconTrash key="t" />, trash.length],
+    ["notifications", "Notifications", <IconBell key="n" />, notices.length],
     ["settings", "Settings", <IconGear key="s" />],
   ];
 
@@ -178,7 +379,7 @@ export default function AccountPage({
       type="button"
       onClick={() => setFilter(id)}
       aria-pressed={filter === id}
-      className={`rounded-full px-4 py-1.5 text-[14px] font-semibold transition-colors duration-200 ${
+      className={`rounded-full px-4 py-1.5 text-[14px] font-semibold transition-colors duration-200 max-sm:border max-sm:border-[color:var(--br-line)] max-sm:py-2 max-sm:text-center ${
         filter === id ? "bg-[color:var(--br-ink)] text-[color:var(--br-on-ink)]" : "hover:bg-[rgba(var(--br-ink-rgb),0.06)]"
       }`}
     >
@@ -195,36 +396,40 @@ export default function AccountPage({
       <main className="mx-auto w-full max-w-[1360px] flex-1 px-5 pb-20 pt-8 sm:px-8 sm:pt-10 lg:grid lg:grid-cols-[240px_minmax(0,1fr)] lg:items-start lg:gap-8">
         {/* ---------- Left side: profile box and the account sections ---------- */}
         <aside className="lg:sticky lg:top-[84px]" aria-label="Account sections">
-          <div className="flex items-center gap-3.5 rounded-3xl border border-[color:var(--br-line)] bg-[color:var(--br-surface)] p-4">
-            <span className="grid h-12 w-12 shrink-0 place-items-center rounded-full bg-[color:var(--br-ink)] text-[19px] font-bold uppercase text-[color:var(--br-on-ink)]" aria-hidden>
+          <div className="flex items-center gap-3.5 rounded-3xl border border-[color:var(--br-line)] bg-[color:var(--br-surface)] p-3 sm:p-4">
+            <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-[color:var(--br-ink)] text-[18px] font-bold uppercase text-[color:var(--br-on-ink)] sm:h-12 sm:w-12 sm:text-[19px]" aria-hidden>
               {user.charAt(0)}
             </span>
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <p className="text-[12px] text-[color:var(--br-ink)]/60">Logged in as</p>
               <p className="truncate text-[16px] font-bold" title={user}>{user}</p>
             </div>
+            <button type="button" onClick={() => setConfirm("signout")} className="flex shrink-0 items-center gap-2 rounded-full px-3 py-2 text-[13.5px] font-semibold text-[color:var(--br-amber)] transition-colors active:bg-[rgba(185,116,27,0.1)] lg:hidden">
+              <IconSignOut />
+              Sign out
+            </button>
           </div>
 
-          <nav className="mt-3 flex gap-1.5 overflow-x-auto rounded-3xl border border-[color:var(--br-line)] bg-[color:var(--br-surface)] p-2 lg:flex-col lg:overflow-visible">
+          <nav className="mt-3 grid grid-cols-2 gap-1 rounded-3xl sm:grid-cols-4 border border-[color:var(--br-line)] bg-[color:var(--br-surface)] p-1.5 sm:p-2 lg:flex lg:flex-col lg:gap-1.5">
             {sections.map(([id, label, icon, n]) => (
               <button
                 key={id}
                 type="button"
                 onClick={() => setTab(id)}
                 aria-current={tab === id ? "page" : undefined}
-                className={`flex shrink-0 items-center gap-3 rounded-2xl px-4 py-2.5 text-left text-[14.5px] font-semibold transition-colors duration-150 ${
+                className={`relative flex shrink-0 flex-col items-center gap-1 rounded-2xl px-1.5 py-2.5 text-center text-[12.5px] font-semibold leading-tight transition-colors duration-150 lg:flex-row lg:gap-3 lg:px-4 lg:text-left lg:text-[14.5px] ${
                   tab === id ? "bg-[rgba(157,127,234,0.16)] text-[color:var(--br-ink)]" : "text-[color:var(--br-ink)]/75 hover:bg-[rgba(var(--br-ink-rgb),0.05)]"
                 }`}
               >
                 {icon}
-                <span className="flex-1 whitespace-nowrap">{label}</span>
+                <span className="lg:flex-1 lg:whitespace-nowrap">{label}</span>
                 {n !== undefined && n > 0 && (
-                  <span className="grid h-6 min-w-6 place-items-center rounded-full bg-[rgba(var(--br-ink-rgb),0.08)] px-1.5 text-[12px] font-bold">{n}</span>
+                  <span className="absolute right-1.5 top-1.5 grid h-5 min-w-5 place-items-center rounded-full bg-[rgba(var(--br-ink-rgb),0.08)] px-1 text-[11px] font-bold lg:static lg:h-6 lg:min-w-6 lg:px-1.5 lg:text-[12px]">{n}</span>
                 )}
               </button>
             ))}
             <div className="mx-3 my-1 hidden border-t border-[color:var(--br-line)] lg:block" />
-            <button type="button" onClick={onSignOut} className="flex shrink-0 items-center gap-3 rounded-2xl px-4 py-2.5 text-left text-[14.5px] font-semibold text-[color:var(--br-amber)] transition-colors hover:bg-[rgba(185,116,27,0.1)]">
+            <button type="button" onClick={() => setConfirm("signout")} className="hidden shrink-0 items-center gap-3 rounded-2xl px-4 py-2.5 text-left text-[14.5px] font-semibold text-[color:var(--br-amber)] transition-colors hover:bg-[rgba(185,116,27,0.1)] lg:flex">
               <IconSignOut />
               <span className="whitespace-nowrap">Sign out</span>
             </button>
@@ -257,7 +462,7 @@ export default function AccountPage({
                   type="search"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Search client messages, client names or project names"
+                  placeholder="Search client messages or project names"
                   aria-label="Search history"
                   className={`${FIELD} pl-11 pr-10 [&::-webkit-search-cancel-button]:hidden`}
                 />
@@ -268,20 +473,40 @@ export default function AccountPage({
                 )}
               </div>
 
-              <div className="flex flex-wrap items-center gap-1.5">
+              {/* Phones: one tidy button (three lines) that opens the filters. Larger screens show the row as before. */}
+              <button
+                type="button"
+                onClick={() => setFiltersOpen((o) => !o)}
+                aria-expanded={filtersOpen}
+                className={`flex w-full items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-left transition-colors duration-200 sm:hidden ${
+                  filtersOpen || filtering ? "border-[color:var(--br-orange)]" : "border-[color:var(--br-line)]"
+                }`}
+              >
+                <span className="flex items-center gap-3 text-[14.5px] font-semibold">
+                  <svg width="18" height="14" viewBox="0 0 18 14" fill="none" aria-hidden><path d="M1 1.5h16M1 7h16M1 12.5h16" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>
+                  Filter and sort
+                </span>
+                <span className="flex min-w-0 items-center gap-2 text-[13px] text-[color:var(--br-ink)]/60">
+                  <span className="truncate">{filtering ? "Filters on" : "All briefs"}</span>
+                  <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden className={`shrink-0 transition-transform duration-300 ${filtersOpen ? "rotate-180" : ""}`}><path d="M2.5 4.5L6 8l3.5-3.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
+                </span>
+              </button>
+              <div className={`grid transition-[grid-template-rows,opacity,visibility] duration-300 ease-out max-sm:-mt-1.5 ${filtersOpen ? "grid-rows-[1fr] opacity-100" : "max-sm:invisible max-sm:grid-rows-[0fr] max-sm:opacity-0"}`}>
+              <div className="min-h-0 max-sm:overflow-hidden">
+              <div className="grid grid-cols-2 items-center gap-1.5 sm:flex sm:flex-wrap max-sm:pb-1 max-sm:pt-1">
                 {chip("all", "All", items.length)}
                 {chip("open", "In progress", items.length - done)}
                 {chip("done", "Completed", done)}
                 {chip("starred", "Favourites", starred)}
 
                 {/* Sort by: order, plus a Date option that reveals the from / to pickers */}
-                <div className="relative" onClick={(e) => e.stopPropagation()}>
+                <div className="relative max-sm:col-span-2" onClick={(e) => e.stopPropagation()}>
                   <button
                     type="button"
                     onClick={() => setSortOpen((o) => !o)}
                     aria-haspopup="menu"
                     aria-expanded={sortOpen}
-                    className={`flex items-center gap-2 rounded-full border px-4 py-1.5 text-[14px] font-semibold transition-colors duration-200 ${
+                    className={`flex items-center gap-2 rounded-full border px-4 py-1.5 text-[14px] font-semibold transition-colors duration-200 max-sm:w-full max-sm:justify-between ${
                       sortOpen || from || to ? "border-[color:var(--br-orange)]" : "border-[color:var(--br-line)] hover:border-[rgba(var(--br-ink-rgb),0.3)]"
                     }`}
                   >
@@ -300,7 +525,7 @@ export default function AccountPage({
                         exit={{ opacity: 0, y: -4, scale: 0.98 }}
                         transition={{ duration: DUR.quick, ease: EASE_SMOOTH }}
                         style={{ transformOrigin: "top left" }}
-                        className="absolute left-0 top-[calc(100%+8px)] z-30 w-[290px] overflow-hidden rounded-2xl border border-[color:var(--br-line)] bg-[color:var(--br-surface)] py-1.5 shadow-[0_18px_40px_-16px_rgba(0,0,0,0.4)]"
+                        className="absolute left-0 top-[calc(100%+8px)] z-30 w-[290px] overflow-hidden max-sm:static max-sm:mt-2 max-sm:w-full rounded-2xl border border-[color:var(--br-line)] bg-[color:var(--br-surface)] py-1.5 shadow-[0_18px_40px_-16px_rgba(0,0,0,0.4)]"
                       >
                         {SORTS.map(([v, l]) => (
                           <button
@@ -362,25 +587,33 @@ export default function AccountPage({
                       animate={{ opacity: 1, x: 0 }}
                       exit={{ opacity: 0, x: -6 }}
                       transition={{ duration: DUR.quick, ease: EASE_SMOOTH }}
-                      className="rounded-full px-3 py-1.5 text-[14px] font-semibold underline decoration-[color:var(--br-line)] decoration-2 underline-offset-4 hover:decoration-[color:var(--br-orange)]"
+                      className="rounded-full px-3 py-1.5 text-[14px] font-semibold underline decoration-[color:var(--br-line)] max-sm:col-span-2 decoration-2 underline-offset-4 hover:decoration-[color:var(--br-orange)]"
                     >
                       Clear filters
                     </motion.button>
                   )}
                 </AnimatePresence>
               </div>
+              </div>
+              </div>
             </div>
           )}
 
           {items.length === 0 ? (
-            <div className="py-10">
-              <p className="max-w-[48ch] text-[16px] leading-relaxed text-[color:var(--br-ink)]/65">
-                No briefs yet. Analyze a client message in the workspace and it is saved here, together with every follow-up reply.
-              </p>
-              <button type="button" onClick={newBrief} className={`${PILL_SOLID} mt-6 !px-6 !py-3 !text-[15px]`}>
-                Open the workspace
-              </button>
-            </div>
+            cloudLoading ? (
+              <p className="py-10 text-[15px] text-[color:var(--br-ink)]/60">Loading your saved briefs...</p>
+            ) : cloudError ? (
+              <p className="py-10 text-[15px] text-[color:var(--br-amber)]">{cloudError}</p>
+            ) : (
+              <div className="py-10">
+                <p className="max-w-[48ch] text-[16px] leading-relaxed text-[color:var(--br-ink)]/65">
+                  No briefs yet. Analyze a client message in the workspace and it is saved here, together with every follow-up reply.
+                </p>
+                <button type="button" onClick={newBrief} className={`${PILL_SOLID} mt-6 !px-6 !py-3 !text-[15px]`}>
+                  Open the workspace
+                </button>
+              </div>
+            )
           ) : shown.length === 0 ? (
             <p className="mt-6 border-t border-[color:var(--br-line)] pt-8 text-[15px] text-[color:var(--br-ink)]/60">
               {filter === "starred" && !query && !from && !to ? "No favourites yet. Tap the star on a brief to add it here." : "No briefs match your search or filters."}
@@ -404,8 +637,8 @@ export default function AccountPage({
                       transition={{ duration: DUR.fast, ease: EASE_SMOOTH }}
                       className="border-t border-[color:var(--br-line)] py-6"
                     >
-                      <div className="flex items-start gap-4">
-                        <Tick on={it.done} onClick={() => toggleDone(user, it.id)} label={it.done ? "Mark as not completed" : "Mark as completed"} />
+                      <div className="flex flex-wrap items-start gap-x-4 gap-y-1 sm:flex-nowrap">
+                        <Tick on={it.done} onClick={() => void handleToggleDone(it.id)} label={it.done ? "Mark as not completed" : "Mark as completed"} />
 
                         <div className="min-w-0 flex-1">
                           {isEditing ? (
@@ -426,8 +659,8 @@ export default function AccountPage({
                         </div>
 
                         {/* right-hand side of the box: star, rename, duplicate, export, delete */}
-                        <div className="-mr-1.5 -mt-1 flex shrink-0 items-center">
-                          <IconButton label={it.starred ? "Remove from favourites" : "Add to favourites"} tone="star" pressed={!!it.starred} onClick={() => toggleStar(user, it.id)}>
+                        <div className="order-last flex w-full items-center pl-[34px] sm:order-none sm:-mr-1.5 sm:-mt-1 sm:w-auto sm:shrink-0 sm:pl-0">
+                          <IconButton label={it.starred ? "Remove from favourites" : "Add to favourites"} tone="star" pressed={!!it.starred} onClick={() => void handleToggleStar(it.id)}>
                             <IconStar on={!!it.starred} />
                           </IconButton>
                           <IconButton label="Rename" onClick={() => setEditing({ id: it.id, value: it.title })}><IconPencil /></IconButton>
@@ -496,23 +729,30 @@ export default function AccountPage({
 <>
         {/* ---------- Recently deleted box ---------- */}
         <section className={BOX} aria-labelledby="trash-h">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h2 id="trash-h" className="br-display text-[clamp(24px,3vw,32px)] font-bold">Recently deleted</h2>
+          <div className="flex items-baseline justify-between gap-3">
+            <h2 id="trash-h" className="br-display min-w-0 text-[clamp(24px,3vw,32px)] font-bold">Recently deleted</h2>
             {trash.length > 0 && (
-              <button type="button" onClick={() => { purgeTrash(user); say("Recently deleted emptied"); }} className="text-[14px] font-semibold text-[color:var(--br-ink)]/65 underline decoration-[color:var(--br-line)] decoration-2 underline-offset-4 hover:text-[color:var(--br-amber)]">
-                Empty recently deleted
+              <button type="button" onClick={() => setConfirm("empty")} className="shrink-0 whitespace-nowrap text-[14px] font-semibold text-[color:var(--br-ink)]/65 underline decoration-[color:var(--br-line)] decoration-2 underline-offset-4 hover:text-[color:var(--br-amber)]">
+                Clear all
               </button>
             )}
           </div>
           <p className="mt-1.5 text-[13.5px] text-[color:var(--br-ink)]/60">Deleted briefs stay here for {TRASH_DAYS} days. Restore one to bring it back to History.</p>
 
           {trash.length === 0 ? (
-            <p className="mt-5 text-[15px] text-[color:var(--br-ink)]/55">Nothing deleted.</p>
+            cloudLoading ? (
+              <p className="mt-5 text-[15px] text-[color:var(--br-ink)]/55">Loading recently deleted briefs...</p>
+            ) : cloudError ? (
+              <p className="mt-5 text-[15px] text-[color:var(--br-amber)]">{cloudError}</p>
+            ) : (
+              <p className="mt-5 text-[15px] text-[color:var(--br-ink)]/55">Nothing deleted.</p>
+            )
           ) : (
             <ul className="mt-4">
               <AnimatePresence initial={false}>
                 {trash.map((it) => {
-                  const left = Math.max(1, Math.ceil((it.deletedAt + TRASH_DAYS * 86_400_000 - Date.now()) / 86_400_000));
+                  const expired = isTrashExpired(it.deletedAt);
+                  const left = expired ? 0 : Math.max(1, Math.ceil((it.deletedAt + TRASH_DAYS * 86_400_000 - Date.now()) / 86_400_000));
                   return (
                     <motion.li
                       key={it.id}
@@ -525,13 +765,18 @@ export default function AccountPage({
                     >
                       <div className="min-w-0 flex-1 basis-[240px]">
                         <p className="truncate text-[16px] font-semibold">{it.title}</p>
-                        <p className="mt-0.5 text-[13px] text-[color:var(--br-ink)]/55">Deleted {stamp(it.deletedAt)} &middot; {left} day{left === 1 ? "" : "s"} left</p>
+                        <p className="mt-0.5 text-[13px] text-[color:var(--br-ink)]/55">
+                          Deleted {stamp(it.deletedAt)} &middot;{" "}
+                          {expired ? "Retention expired (scheduled for permanent removal)" : `${left} day${left === 1 ? "" : "s"} left`}
+                        </p>
                       </div>
                       <div className="flex items-center gap-2">
-                        <button type="button" onClick={() => { restoreHistory(user, it.id); say("Brief restored to History"); }} className={`${PILL} flex items-center gap-2 !py-1.5`}>
-                          <IconRestore className="h-4 w-4" /> Restore
-                        </button>
-                        <IconButton label="Delete forever" tone="danger" onClick={() => purgeTrash(user, it.id)}><IconTrash /></IconButton>
+                        {!expired && (
+                          <button type="button" onClick={() => void handleRestore(it.id)} className={`${PILL} flex items-center gap-2 !py-1.5`}>
+                            <IconRestore className="h-4 w-4" /> Restore
+                          </button>
+                        )}
+                        <IconButton label="Delete forever" tone="danger" onClick={() => { setDeleteId(it.id); setConfirm("item"); }}><IconTrash /></IconButton>
                       </div>
                     </motion.li>
                   );
@@ -542,15 +787,80 @@ export default function AccountPage({
         </section>
 </>
           )}
+          {tab === "notifications" && (
+<>
+        {/* ---------- Notifications box ---------- */}
+        <section className={BOX} aria-labelledby="notif-h">
+          <h2 id="notif-h" className="br-display text-[clamp(24px,3vw,32px)] font-bold">Notifications</h2>
+          <p className="mt-1.5 text-[13.5px] text-[color:var(--br-ink)]/60">Briefs with a flagged deadline that is due within a day, or went overdue in the last day. Completed briefs are left out.</p>
+
+          {notices.length === 0 ? (
+            <p className="mt-5 text-[15px] text-[color:var(--br-ink)]/55">Nothing needs attention right now.</p>
+          ) : (
+            <ul className="mt-4">
+              <AnimatePresence initial={false}>
+                {notices.map((n) => (
+                  <motion.li
+                    key={n.id}
+                    layout
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, height: 0 }}
+                    transition={{ duration: DUR.fast, ease: EASE_SMOOTH }}
+                    className="border-t border-[color:var(--br-line)] py-5"
+                  >
+                    <NoticeCard n={n} onOpen={() => openBrief(n.item)} onDone={() => void handleToggleDone(n.id, "Marked as complete")} />
+                  </motion.li>
+                ))}
+              </AnimatePresence>
+            </ul>
+          )}
+        </section>
+</>
+          )}
           {tab === "settings" && (
 <>
         {/* ---------- Settings box ---------- */}
-        <AccountSettings user={user} onUserChanged={onUserChanged} onAccountDeleted={onSignOut} notify={say} />
+        <AccountSettings user={user} authSource={authSource} onUserChanged={onUserChanged} onAccountDeleted={onSignOut} notify={say} />
 </>
           )}
         </motion.div>
       </main>
 
+      <ConfirmDialog
+        open={confirm === "empty"}
+        title="Delete everything here?"
+        body="All briefs in Recently Deleted will be permanently deleted. This action cannot be undone."
+        confirmLabel="Yes, delete all"
+        onCancel={() => setConfirm(null)}
+        onConfirm={() => { setConfirm(null); void handlePurge(); }}
+      />
+      <ConfirmDialog
+        open={confirm === "item"}
+        title="Delete this?"
+        body="This brief will be permanently deleted. This action cannot be undone."
+        confirmLabel="Yes, delete"
+        onCancel={() => { setConfirm(null); setDeleteId(null); }}
+        onConfirm={() => {
+          if (!deleteId) return;
+          const id = deleteId;
+          setConfirm(null);
+          setDeleteId(null);
+          void handlePurge(id);
+        }}
+      />
+      <ConfirmDialog
+        open={confirm === "signout"}
+        title="Sign out?"
+        body="Are you sure you want to sign out? You will need to sign in again to see your briefs."
+        confirmLabel="Yes, sign out"
+        onCancel={() => setConfirm(null)}
+        onConfirm={async () => {
+          setConfirm(null);
+          const res = await onSignOut();
+          if (res && !res.ok) say(res.error);
+        }}
+      />
       <Toaster toast={toast} onClose={() => setToast(null)} />
       <Footer />
     </div>

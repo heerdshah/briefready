@@ -529,7 +529,7 @@ export default function HeroAnimation({ onEnter, compact = false }: HeroAnimatio
             key="cue"
             type="button"
             onClick={() => (document.getElementById("how") ?? rootRef.current?.nextElementSibling)?.scrollIntoView({ behavior: "smooth" })}
-            className="absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 flex-col items-center gap-1 px-4 py-1 text-[13px] font-semibold opacity-70 transition hover:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--br-orange)]"
+            className="absolute bottom-3 left-1/2 z-10 hidden -translate-x-1/2 flex-col items-center sm:flex gap-1 px-4 py-1 text-[13px] font-semibold opacity-70 transition hover:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--br-orange)]"
             initial={{ opacity: 0 }}
             animate={{ opacity: 0.7 }}
             transition={{ delay: skipped ? 0.4 : 3 }}

@@ -1,6 +1,6 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { MIN_PASSWORD, signIn, signUp } from "../lib/auth";
+import { EMAIL_RE, MIN_PASSWORD, signIn, signInLocal, signUp, signUpLocal, USERNAME_RE, type AuthSource } from "../lib/auth";
 import { DEMOS, seedDemo, type Demo } from "../lib/demo";
 import { DUR, EASE_SMOOTH } from "../lib/motion";
 
@@ -20,21 +20,24 @@ function Eye({ off }: { off: boolean }) {
 }
 
 /** Sign in / create account box. `focusKey` changes whenever something sends the visitor here (for example "Open workspace"). */
-export default function AuthCard({ onSuccess, focusKey }: { onSuccess: (user: string) => void; focusKey: number }) {
+export default function AuthCard({ onSuccess, focusKey }: { onSuccess: (user: string, source: AuthSource) => void; focusKey: number }) {
   const [mode, setMode] = useState<Mode>("signin");
   const [username, setUsername] = useState("");
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [show, setShow] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [pulse, setPulse] = useState(false);
   const userRef = useRef<HTMLInputElement>(null);
+  const emailRef = useRef<HTMLInputElement>(null);
   const signup = mode === "signup";
 
   useEffect(() => {
     if (!focusKey) return;
-    userRef.current?.focus({ preventScroll: true });
+    (userRef.current ?? emailRef.current)?.focus({ preventScroll: true });
     setPulse(true);
     const id = setTimeout(() => setPulse(false), 1400);
     return () => clearTimeout(id);
@@ -43,6 +46,7 @@ export default function AuthCard({ onSuccess, focusKey }: { onSuccess: (user: st
   const switchMode = () => {
     setMode(signup ? "signin" : "signup");
     setError("");
+    setNotice("");
     setPassword("");
     setConfirm("");
   };
@@ -51,25 +55,78 @@ export default function AuthCard({ onSuccess, focusKey }: { onSuccess: (user: st
     e.preventDefault();
     if (busy) return;
     setError("");
-    if (signup && password !== confirm) { setError("The two passwords do not match."); return; }
+    setNotice("");
+
+    if (signup) {
+      const name = username.trim();
+      const mail = email.trim();
+      if (!name || !mail || !password || !confirm) {
+        setError("Please fill in all required fields.");
+        return;
+      }
+      if (!USERNAME_RE.test(name)) {
+        setError("Username must be 3 to 20 characters: letters, numbers, dot or underscore.");
+        return;
+      }
+      if (!EMAIL_RE.test(mail)) {
+        setError("Enter a valid email address.");
+        return;
+      }
+      if (password.length < MIN_PASSWORD) {
+        setError(`Password must be at least ${MIN_PASSWORD} characters.`);
+        return;
+      }
+      if (password !== confirm) {
+        setError("The two passwords do not match.");
+        return;
+      }
+
+      setBusy(true);
+      const res = await signUp(name, mail, password);
+      setBusy(false);
+      if (!res.ok) {
+        setError(res.error);
+        return;
+      }
+      setPassword("");
+      setConfirm("");
+      setNotice(
+        res.needsConfirmation
+          ? `Check your inbox (${res.email}) and click the verification link to confirm your email before signing in.`
+          : `Account created for ${res.email}. You can sign in once email login is enabled.`,
+      );
+      return;
+    }
+
+    const mail = email.trim();
+    if (!mail || !password) {
+      setError("Enter your email and password.");
+      return;
+    }
+    if (!EMAIL_RE.test(mail)) {
+      setError("Enter a valid email address.");
+      return;
+    }
+
     setBusy(true);
-    const res = signup ? await signUp(username, password) : await signIn(username, password);
+    const res = await signIn(mail, password);
     setBusy(false);
-    if (res.ok) onSuccess(res.user);
+    if (res.ok) onSuccess(res.user, "supabase");
     else setError(res.error);
   };
 
   const demo = async (d: Demo) => {
     if (busy) return;
     setError("");
+    setNotice("");
     setBusy(true);
-    let res = await signIn(d.username, d.password);
-    if (!res.ok) res = await signUp(d.username, d.password);
+    let res = await signInLocal(d.username, d.password);
+    if (!res.ok) res = await signUpLocal(d.username, d.password);
     setBusy(false);
-    if (res.ok) { seedDemo(d.username); onSuccess(res.user); } else setError(res.error);
+    if (res.ok) { seedDemo(d.username); onSuccess(res.user, "demo"); } else setError(res.error);
   };
 
-  const ready = username.trim() !== "" && password !== "" && (!signup || confirm !== "");
+  const ready = email.trim() !== "" && password !== "" && (!signup || (username.trim() !== "" && confirm !== ""));
 
   return (
     <motion.div
@@ -124,18 +181,38 @@ export default function AuthCard({ onSuccess, focusKey }: { onSuccess: (user: st
       )}
 
       <form onSubmit={submit} className={`${signup ? "mt-7" : "mt-5"} space-y-5`} noValidate>
+        {signup && (
+          <div>
+            <label htmlFor="br-user" className="text-[14px] font-semibold">
+              Username <span className="text-[color:var(--br-orange)]">*</span>
+            </label>
+            <input
+              id="br-user"
+              ref={userRef}
+              type="text"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              placeholder="Choose a username"
+              autoComplete="username"
+              autoCapitalize="none"
+              spellCheck={false}
+              className={`${field} mt-2`}
+            />
+          </div>
+        )}
+
         <div>
-          <label htmlFor="br-user" className="text-[14px] font-semibold">
-            Username <span className="text-[color:var(--br-orange)]">*</span>
+          <label htmlFor="br-email" className="text-[14px] font-semibold">
+            Email <span className="text-[color:var(--br-orange)]">*</span>
           </label>
           <input
-            id="br-user"
-            ref={userRef}
-            type="text"
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-            placeholder={signup ? "Choose a username" : "Enter your username"}
-            autoComplete="username"
+            id="br-email"
+            ref={emailRef}
+            type="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder={signup ? "you@example.com" : "Enter your email"}
+            autoComplete="email"
             autoCapitalize="none"
             spellCheck={false}
             className={`${field} mt-2`}
@@ -185,8 +262,21 @@ export default function AuthCard({ onSuccess, focusKey }: { onSuccess: (user: st
         )}
 
         <AnimatePresence>
+          {notice && (
+            <motion.p
+              key="notice"
+              role="status"
+              initial={{ opacity: 0, y: -4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0 }}
+              className="rounded-lg bg-[rgba(78,138,91,0.12)] px-3.5 py-2.5 text-[13.5px] font-medium text-[color:var(--br-green)]"
+            >
+              {notice}
+            </motion.p>
+          )}
           {error && (
             <motion.p
+              key="error"
               role="alert"
               initial={{ opacity: 0, y: -4 }}
               animate={{ opacity: 1, y: 0 }}

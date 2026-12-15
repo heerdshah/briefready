@@ -7,7 +7,8 @@ import {
 export interface InlineAudioBarProps {
   endpoint?: string;
   disabled?: boolean;
-  onTranscribed: (transcript: string) => void;
+  /** english: what the brief is built from; original: what was said, in its own language (same as english for English). */
+  onTranscribed: (english: string, original: string) => void;
   externalFile?: File | null;
   onExternalFileHandled?: () => void;
 }
@@ -42,8 +43,17 @@ export function InlineAudioBar({
         endpoint,
       });
       if (result.transcript) {
-        onTranscribed(result.transcript);
-        setStatus("Transcribed — review before submitting");
+        onTranscribed(result.transcript, result.original_transcript || result.transcript);
+        const unreliable = result.quality_flags.includes("source_transcript_unreliable");
+        const lost = result.quality_flags.some((f) => f.endsWith("_missing_in_translation"));
+        setIsError(unreliable || lost);
+        setStatus(
+          unreliable
+            ? "Speech recognition was unsure of this recording. Check the English translation against the audio before analyzing."
+            : lost
+              ? "The English may have lost a number or a negation. Check it against the audio before analyzing."
+              : "Transcribed — review before submitting",
+        );
       } else {
         setStatus("No speech detected in audio.");
       }

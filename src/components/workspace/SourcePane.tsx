@@ -93,13 +93,14 @@ interface Props {
   activeId: string | null;
   onPick: (id: string) => void;
   onAnalyze: (text: string) => void;
+  analyzeError?: string | null;
   busy: boolean;
   replyStage: ReconcileStage | null;
   onReply: (text: string) => void;
   report: ReplyReport | null;
 }
 
-export default function SourcePane({ session, activeId, onPick, onAnalyze, busy, replyStage, onReply, report }: Props) {
+export default function SourcePane({ session, activeId, onPick, onAnalyze, analyzeError, busy, replyStage, onReply, report }: Props) {
   const analyzed = session?.messages[0]?.text ?? "";
   const [text, setText] = useState(analyzed);
   const [followUp, setFollowUp] = useState("");
@@ -116,13 +117,14 @@ export default function SourcePane({ session, activeId, onPick, onAnalyze, busy,
     el.style.height = `${el.scrollHeight}px`;
   }, [text, safe]);
 
+  // the box always shows the original message; a translated brief keeps its English only in analysisText
   const edited = !!session && text !== analyzed;
-  const showMarks = !!session && !edited;
+  const showMarks = !!session && !edited && !session.analysisText;
 
   // clicking inside a highlighted phrase jumps to its item in the brief
   const pickAtCaret = () => {
     const el = ref.current;
-    if (!el || !session || edited || el.selectionStart !== el.selectionEnd) return;
+    if (!el || !session || edited || session.analysisText || el.selectionStart !== el.selectionEnd) return;
     const p = el.selectionStart;
     const hit = groupsFor(text, "m0", session.fields).find((g) => p >= g.start && p < g.end);
     if (hit) onPick(hit.fs[0].id);
@@ -191,15 +193,27 @@ export default function SourcePane({ session, activeId, onPick, onAnalyze, busy,
         </div>
       )}
 
+      {!safe && session?.analysisText && !edited && (
+        <div className="mt-3 rounded-xl border border-[color:var(--br-line)] bg-[color:var(--br-cream)]/60 px-4 py-3">
+          <p className="text-[12px] font-semibold uppercase tracking-wide text-[color:var(--br-ink)]/55">English translation (used for the brief)</p>
+          <p className="mt-1 whitespace-pre-wrap text-[14.5px] leading-relaxed text-[color:var(--br-ink)]">{session.analysisText}</p>
+        </div>
+      )}
+
       {!safe && (
         <InlineAudioBar
           disabled={busy}
           externalFile={droppedAudioFile}
           onExternalFileHandled={() => setDroppedAudioFile(null)}
-          onTranscribed={(transcript) => setText((prev) => (prev.trim() ? `${prev.trim()} ${transcript}` : transcript))}
+          onTranscribed={(english) => setText((prev) => (prev.trim() ? `${prev.trim()} ${english}` : english))}
         />
       )}
 
+      {analyzeError && (
+        <p role="alert" className="mt-3 rounded-lg bg-[rgba(185,116,27,0.12)] px-3.5 py-2.5 text-[13.5px] font-medium text-[color:var(--br-amber)]">
+          {analyzeError}
+        </p>
+      )}
       <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1">
         {!session && <Btn disabled={!text.trim() || busy} busy={busy && !replyStage} onClick={() => onAnalyze(text)}>{busy && !replyStage ? "Analyzing..." : "Analyze message"}</Btn>}
         {edited && <Btn disabled={!text.trim() || busy} busy={busy && !replyStage} onClick={() => onAnalyze(text)}>{busy && !replyStage ? "Re-analyzing..." : "Re-analyze"}</Btn>}

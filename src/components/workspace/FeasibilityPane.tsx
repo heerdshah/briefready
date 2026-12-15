@@ -26,7 +26,11 @@ export default function FeasibilityPane({ alerts, onDismiss }: { alerts: Alert[]
               transition={{ duration: DUR.fast, ease: EASE_SMOOTH }}
               className="border-t border-[color:var(--br-line)] pt-6"
             >
-              <p className="text-[12px] font-bold tracking-[0.14em] text-[color:var(--br-amber)]">NEEDS A DECISION</p>
+              <p className="text-[12px] font-bold tracking-[0.14em] text-[color:var(--br-amber)]">
+                {a.risk
+                  ? `${a.risk.level.toUpperCase()} ${a.risk.category.toUpperCase()} RISK · ${a.risk.certainty === "confirmed" ? "CONFIRMED CONTRADICTION" : "UNVERIFIED, NEEDS DETAILS"}`
+                  : "NEEDS A DECISION"}
+              </p>
               <h4 className="br-display mt-1.5 text-[28px] font-bold">{a.title}</h4>
               <p className="mt-3 max-w-[62ch] text-[15.5px] leading-relaxed">{a.detail}</p>
 
@@ -45,6 +49,23 @@ export default function FeasibilityPane({ alerts, onDismiss }: { alerts: Alert[]
                     </motion.div>
                   ))}
                 </dl>
+              )}
+
+              {a.risk && (
+                <div className="mt-6 grid gap-x-10 gap-y-5 sm:grid-cols-2">
+                  <div>
+                    <p className="text-[12px] font-bold tracking-[0.14em] text-[color:var(--br-ink)]/50">INFORMATION NEEDED</p>
+                    <ul className="mt-2 list-disc space-y-1 pl-5 text-[14.5px] leading-relaxed">
+                      {a.risk.needed.map((n) => <li key={n}>{n}</li>)}
+                    </ul>
+                  </div>
+                  <div>
+                    <p className="text-[12px] font-bold tracking-[0.14em] text-[color:var(--br-ink)]/50">ASK THE CLIENT (ADDED TO CLARIFY)</p>
+                    <ul className="mt-2 list-disc space-y-1 pl-5 text-[14.5px] leading-relaxed">
+                      {a.risk.questions.map((q) => <li key={q}>{q}</li>)}
+                    </ul>
+                  </div>
+                </div>
               )}
 
               <p className="mb-1 mt-8 text-[12px] font-bold tracking-[0.14em] text-[color:var(--br-ink)]/50">WHAT YOU CAN DO</p>

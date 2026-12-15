@@ -1,7 +1,10 @@
 import { daysFrom, type Template } from "./lexicon";
 import type { Hit, Session, Span } from "./types";
 
-export type TaskKind = "video" | "social" | "web" | "design" | "writing" | "photography" | "marketing" | "audio" | "general";
+export type TaskKind = "video" | "social" | "web" | "design" | "art" | "writing" | "photography" | "marketing" | "audio" | "general";
+
+/** Hand-made or commissioned artwork: paintings, murals, portraits of someone, sculptures. */
+export const ART_RE = /\b(?:paintings?|murals?|canvas(?:es)?|sculptures?|caricatures?|(?:oil|acrylic|watercolou?r|family|pet|wedding|couple)\s+portraits?|portraits?\s+of\b)|\bpaint\s+(?:a|an|one|two|three|four|five|six|seven|eight|nine|ten|\d+)\s/i;
 
 export interface TaskPlan {
   kind: TaskKind;
@@ -105,6 +108,15 @@ const WRITING_FIELDS: Template[] = [
   { key: "writing_format", label: "Output format", ask: "What format should the final copy be delivered in?", casual: "What file format do you need?", priority: 6, chips: ["Google Doc", "Word document", "Markdown", "CMS-ready copy"] },
 ];
 
+/* Asks match the feasibility engine's artwork questions word for word, so Clarify never asks the same thing twice. */
+const ART_FIELDS: Template[] = [
+  { key: "art_size", label: "Size and level of detail", ask: "What size and level of detail are expected for each piece?", casual: "What size should each piece be, and how detailed?", priority: 2, chips: ["A4", "A3", "24 x 36 in", "Wall size"] },
+  { key: "art_finish", label: "Finish", ask: "Are these quick sketches or fully finished pieces?", casual: "Quick sketches or fully finished pieces?", priority: 2.1, chips: ["Quick sketches", "Fully finished"] },
+  { key: "art_medium", label: "Medium", ask: "Which medium should be used (for example acrylic, oil, watercolour or digital)?", casual: "Which medium: acrylic, oil, watercolour or digital?", priority: 3, chips: ["Acrylic", "Oil", "Watercolour", "Digital"] },
+  { key: "art_subject", label: "Subject and references", ask: "What should each piece show, and do you have reference photos?", casual: "What should each piece show? Any reference photos?", priority: 4, chips: ["Reference photos supplied", "Artist's choice"] },
+  { key: "art_delivery", label: "Delivery", ask: "Do you need framing, shipping, or a digital scan of the finished pieces?", casual: "Framing, shipping or a digital scan?", priority: 5, chips: ["Framed", "Shipped", "Collect in person", "Digital scan"] },
+];
+
 const PHOTO_FIELDS: Template[] = [
   { key: "shoot_subject", label: "Shoot subject", ask: "Which products, people, or scenes need to be photographed?", casual: "What are we photographing?", priority: 2, chips: ["Products", "People", "Event", "Food"] },
   { key: "shoot_date", label: "Shoot date", ask: "What date should the photography session take place?", casual: "When should the shoot happen?", priority: 3, chips: ["Next week", "Weekend", "Date to be confirmed"] },
@@ -149,7 +161,8 @@ const SOCIAL_OVERRIDES: Record<string, Partial<Template>> = {
 const hasExplicitDueDate = (text: string) => /\b(?:finish|complete|deliver(?:y)?|ready|due(?: date)?|deadline|publish|go live|write|submit)\b[^.!?;,\n]{0,60}\b(?:by|before|on|within|no later than)\b/i.test(text);
 
 export function taskPlan(text: string): TaskPlan {
-  const video = /\b(?:reels?|videos?|clips?|shorts?|footage|montage|video editing|video edit)\b/i.test(text);
+  // "the budget falls short" is not a YouTube Short
+  const video = /\b(?:reels?|videos?|clips?|shorts?|footage|montage|video editing|video edit)\b/i.test(text.replace(/\b(?:falls?|fell|falling|runs?|ran|running|comes?|came|coming)\s+short\b/gi, ""));
   const social = /\b(?:instagram|tiktok|social media|posts?\s+(?:per|every|a)\s+(?:week|month)|content calendar)\b/i.test(text);
   const hasProjectBudget = /\b(?:budget|spend|pay|cost|fee|charge)\b/i.test(text) || (/[₹$€£]/.test(text) && !/\bmonthly\s+(?:payment|fee|retainer)\b/i.test(text));
   const asksForWebsite = /\b(?:website|web site|landing page|online store|e-?commerce|web app|mobile app|portfolio website)\b/i.test(text)
@@ -173,6 +186,17 @@ export function taskPlan(text: string): TaskPlan {
       coreKeys: withBudget(["deliverable", "deadline", "theme", "revisions"]),
       overrides: { deliverable: { label: "What to build", ask: "How many illustrations or drawings are needed, and what should each set depict?", casual: "How many illustrations do you need, and what should they show?", chips: ["15 digital illustrations", "Book illustrations", "Character illustrations"] } },
       additions,
+    };
+  }
+  if (ART_RE.test(text)) {
+    return {
+      kind: "art",
+      coreKeys: withBudget(["deliverable", "deadline"]),
+      overrides: {
+        deliverable: { ask: "What artwork do you need, and how many pieces?", casual: "What artwork do you need, and how many pieces?", chips: ["1 painting", "A set of paintings", "Portrait", "Mural"] },
+        deadline: { ask: "When do you need the finished pieces?", casual: "When do you need them finished?", chips: ["Within 1 week", "Within 2 weeks", "End of month", "Specific date"] },
+      },
+      additions: ART_FIELDS,
     };
   }
   if (/\b(?:logo|brand identity|branding|brand colou?r palette|typography guidelines?|packaging design|Instagram templates?)\b/i.test(text)) {
@@ -273,6 +297,24 @@ export function contextHits(text: string, msgId: string, plan: TaskPlan): Record
     hit("typography", /\b(?:sans[- ]serif|serif|rounded|geometric|humanist|display typeface|font family|typeface:?)\b/i);
     hit("packaging", /\b(?:labels?|boxes?|cartons?|jars?|bottles?|tubes?|pouches?)\s+packaging\b|\bpackaging\s+(?:for|including)\s+(?:labels?|boxes?|cartons?|jars?|bottles?|tubes?|pouches?)\b/i);
     hit("template_count", /\b(\d+)\s+Instagram\s+templates?\b/i, (m) => `${m[1]} templates`);
+  } else if (plan.kind === "art") {
+    // "5 paintings", "3 large oil portraits", "a mural": the client's own wording, with the number normalised
+    hit(
+      "deliverable",
+      /\b(\d+|a|an|one|two|three|four|five|six|seven|eight|nine|ten|twelve|twenty)\s+((?:(?!(?:in|within|by|for|of|on|to|and|at|before|under)\b)[a-z-]+\s+){0,2}?)(paintings?|murals?|canvas(?:es)?|sculptures?|caricatures?|portraits?)\b(?!\s+(?:photo\w*|session|mode|orientation|format|shots?))/i,
+      (m) => {
+        const n = /^\d+$/.test(m[1]) ? +m[1] : ({ a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, twelve: 12, twenty: 20 } as Record<string, number>)[m[1].toLowerCase()];
+        const phrase = `${m[2]}${m[3]}`.replace(/\s+/g, " ").trim().toLowerCase();
+        const v = `${n} ${n === 1 ? phrase.replace(/(?:es|s)$/, (x) => (/canvases$|sketches$/.test(phrase) ? "" : x === "es" ? "e" : "")) : phrase}`;
+        return v.charAt(0).toUpperCase() + v.slice(1);
+      },
+    );
+    if (!out.deliverable) hit("deliverable", /\b(?:paintings?|murals?|sculptures?|caricatures?|(?:oil|acrylic|watercolou?r|family|pet|wedding|couple)\s+portraits?)\b/i, (m) => m[0].charAt(0).toUpperCase() + m[0].slice(1).toLowerCase());
+    hit("art_medium", /\b(?:oil|acrylics?|watercolou?rs?|gouache|charcoal|pastels?|ink|pencil|spray paint|digital)\b(?=[^.!?\n]{0,30}\b(?:paint|painting|portrait|mural|canvas|piece|artwork|sketch)|\s+on\s+canvas)/i, (m) => m[0].trim().replace(/^\w/, (c) => c.toUpperCase()));
+    hit("art_size", /\b\d+(?:\.\d+)?\s*(?:x|×|by)\s*\d+(?:\.\d+)?\s*(?:in(?:ches)?|cm|mm|ft|feet|")?|\bA[0-5]\b(?=\s*(?:size|paper|canvas|sheets?)?)|\b(?:life[- ]size|wall[- ]size(?:d)?)\b/i);
+    hit("art_finish", /\b(?:quick|rough|loose|simple)\s+sketch(?:es)?\b|\b(?:fully finished|highly detailed|hyper-?realistic|photo-?realistic)\b/i);
+    hit("art_subject", /\b(?:paintings?|portraits?|murals?|sketch(?:es)?|canvas(?:es)?)\s+of\s+[^.,;!?\n]{2,50}?(?=\s+(?:by|in|within|before|for|on|and|until|till|budget)\b|[.,;!?\n]|$)/i);
+    hit("art_delivery", /\b(?:framed|framing|ship(?:ped|ping)?|courier(?:ed)?|deliver(?:ed)?\s+to\s+(?:my|our|the)\s+\w+|digital (?:scan|copy|copies)|scanned)\b/i);
   } else if (plan.kind === "social") {
     hit("deliverable", /\b(?:manage|handle|run)\s+(?:my\s+)?(?:Instagram|TikTok|YouTube|Facebook|LinkedIn|social media)\b/i, () => "Social media management");
     hit("channels", /\b(?:Instagram|TikTok|YouTube|Facebook|LinkedIn)\b/i);
@@ -318,7 +360,7 @@ export function contextHits(text: string, msgId: string, plan: TaskPlan): Record
 }
 
 export function taskWhatIfs(session: Session) {
-  const text = session.messages[0]?.text ?? "";
+  const text = session.analysisText ?? session.messages[0]?.text ?? "";
   const plan = taskPlan(text);
   if (plan.kind === "video") {
     const target = /\b(?:reels?|shorts?)\b/i.test(text) ? "reel" : "video";
@@ -355,6 +397,11 @@ export function taskWhatIfs(session: Session) {
   if (plan.kind === "design") return [
     { id: "gradient", label: "What if the design needs a gradient treatment?", impacts: [["Design", "Choose a gradient palette and direction"], ["Assets", "Check text and logo contrast"], ["Export", "Verify colours in the final format"]] as [string, string][] },
     { id: "formats", label: "What if another size or format is needed?", impacts: [["Layout", "Reflow the design for new dimensions"], ["Assets", "Check crops and safe areas"], ["Export", "Prepare another delivery format"]] as [string, string][] },
+  ];
+  if (plan.kind === "art") return [
+    { id: "art-size", label: "What if the pieces need to be larger?", impacts: [["Materials", "Larger canvases and more paint"], ["Time", "More painting and drying time per piece"], ["Delivery", "Bigger packaging or on-site work"]] as [string, string][] },
+    { id: "art-count", label: "What if more pieces are added?", impacts: [["Time", "Each extra piece needs its own preparation and finishing"], ["Materials", "More canvases and supplies"], ["Deadline", "Recheck whether the date still holds"]] as [string, string][] },
+    { id: "art-delivery", label: "What if framing or shipping is added?", impacts: [["Supplier", "Framer or courier lead time"], ["Cost", "Framing and shipping are extra costs to agree"], ["Deadline", "Work must finish earlier to allow transit"]] as [string, string][] },
   ];
   if (plan.kind === "writing") return [
     { id: "word-count", label: "What if the requested word count changes?", impacts: [["Structure", "Rework the outline and section lengths"], ["Research", "Recheck evidence and examples"], ["Review", "Proofread the revised draft"]] as [string, string][] },

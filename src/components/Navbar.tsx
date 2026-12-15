@@ -1,4 +1,4 @@
-import { motion } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 // The bar is rebuilt when the page changes; these remember its last state so it never flashes or jumps.
@@ -31,14 +31,77 @@ export default function Navbar({ onHome, children }: { onHome: () => void; child
           onClick={onHome}
           whileTap={{ scale: 0.97 }}
           transition={{ duration: DUR.quick, ease: EASE_SMOOTH }}
-          className="br-display rounded-lg px-1.5 py-1 text-[26px] font-bold transition-opacity duration-150 hover:opacity-80"
+          className="br-display rounded-lg px-1.5 py-1 text-[22px] font-bold sm:text-[26px] transition-opacity duration-150 hover:opacity-80"
           aria-label="BriefReady home"
         >
           BriefReady
         </motion.button>
-        <nav className="flex items-center gap-3 sm:gap-5" aria-label="Main">{children}</nav>
+        <nav className="flex items-center gap-2 sm:gap-5" aria-label="Main">{children}</nav>
       </div>
     </motion.header>
+  );
+}
+
+/** Phone-only menu: three lines at the top right that open a small panel with the given options. */
+export function MobileMenu({ items }: { items: { label: string; onClick: () => void; primary?: boolean }[] }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: Event) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    document.addEventListener("pointerdown", away);
+    document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("pointerdown", away); document.removeEventListener("keydown", esc); };
+  }, [open]);
+
+  const bar = "absolute left-0 block h-[2px] w-[20px] rounded-full bg-[color:var(--br-ink)] transition-all duration-300 ease-out";
+  return (
+    <div ref={ref} className="relative sm:hidden">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-label={open ? "Close menu" : "Open menu"}
+        aria-expanded={open}
+        className="grid h-10 w-10 place-items-center rounded-full transition-colors duration-200 active:bg-[rgba(var(--br-ink-rgb),0.08)]"
+      >
+        <span className="relative block h-[14px] w-[20px]" aria-hidden>
+          <span className={`${bar} ${open ? "top-[6px] rotate-45" : "top-0"}`} />
+          <span className={`${bar} top-[6px] ${open ? "opacity-0" : "opacity-100"}`} />
+          <span className={`${bar} ${open ? "top-[6px] -rotate-45" : "top-[12px]"}`} />
+        </span>
+      </button>
+      <AnimatePresence>
+        {open && (
+          <motion.div
+            role="menu"
+            initial={{ opacity: 0, y: -8, scale: 0.97 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -6, scale: 0.98 }}
+            transition={{ duration: DUR.quick, ease: EASE_SMOOTH }}
+            style={{ transformOrigin: "top right" }}
+            className="absolute right-0 top-[calc(100%+10px)] z-50 w-[220px] overflow-hidden rounded-2xl border border-[color:var(--br-line)] bg-[color:var(--br-surface)] p-1.5 shadow-[0_18px_40px_-16px_rgba(0,0,0,0.4)]"
+          >
+            {items.map((it) => (
+              <button
+                key={it.label}
+                role="menuitem"
+                type="button"
+                onClick={() => { setOpen(false); it.onClick(); }}
+                className={`flex w-full items-center rounded-xl px-4 py-3 text-left text-[15px] font-semibold transition-colors ${
+                  it.primary
+                    ? "bg-[color:var(--br-ink)] text-[color:var(--br-on-ink)] active:opacity-90"
+                    : "active:bg-[rgba(var(--br-ink-rgb),0.07)]"
+                }`}
+              >
+                {it.label}
+              </button>
+            ))}
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
   );
 }
 
@@ -117,7 +180,7 @@ export function NavPills({ user, current, onBrief, onUser }: { user: string; cur
       whileTap={{ scale: 0.96 }}
       transition={{ duration: DUR.quick, ease: EASE_SMOOTH }}
       aria-current={current === id ? "page" : undefined}
-      className={`relative z-10 flex items-center gap-2 rounded-full px-4 py-2 text-[14px] font-semibold transition-colors duration-300 ${
+      className={`relative z-10 flex items-center gap-1.5 rounded-full px-3 py-2 text-[13px] font-semibold transition-colors duration-300 sm:gap-2 sm:px-4 sm:text-[14px] ${
         shown === id ? "text-[color:var(--br-on-ink)]" : "hover:bg-[rgba(var(--br-ink-rgb),0.06)]"
       }`}
     >
@@ -150,7 +213,7 @@ export function NavPills({ user, current, onBrief, onUser }: { user: string; cur
         transition={{ duration: DUR.quick, ease: EASE_SMOOTH }}
         aria-label={`Account: ${user}`}
         title={user}
-        className="grid h-9 w-9 place-items-center rounded-full border-2 border-[color:var(--br-ink)] bg-gradient-to-br from-[#f69454] to-[#ee5a2b] text-[14px] font-bold uppercase text-white"
+        className="grid h-8 w-8 place-items-center rounded-full border-2 border-[color:var(--br-ink)] bg-gradient-to-br sm:h-9 sm:w-9 from-[#f69454] to-[#ee5a2b] text-[13px] font-bold uppercase text-white sm:text-[14px]"
       >
         {user.charAt(0)}
       </motion.button>
