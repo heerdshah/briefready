@@ -29,6 +29,7 @@ import { noticesFor, type Notice } from "../lib/deadlines";
 import { classifyTaskDeadline, detectBrowserTimeZone, formatDeadlineInZone } from "../lib/reminderMath";
 import {
   loadReminderData,
+  saveReminderPreferences,
   syncAllRemindersIfCloud,
   toggleTaskComplete,
   type BriefTask,
@@ -145,6 +146,7 @@ export default function AccountPage({
   }));
   const [tasksLoading, setTasksLoading] = useState(true);
   const [tasksError, setTasksError] = useState<string | null>(null);
+  const [reminderPreferenceSaving, setReminderPreferenceSaving] = useState(false);
   const [navigating, setNavigating] = useState(false);
   const [tab, setTab] = useState<Tab>("history");
   const [filter, setFilter] = useState<Filter>("all");
@@ -263,6 +265,27 @@ export default function AccountPage({
 
   const filtering = query.trim() !== "" || from !== "" || to !== "" || filter !== "all";
   const clearFilters = () => { setQuery(""); setFrom(""); setTo(""); setFilter("all"); setDateOpen(false); };
+
+  const handleEmailReminderToggle = async () => {
+    if (!isCloud || tasksLoading || tasksError || reminderPreferenceSaving) return;
+    setReminderPreferenceSaving(true);
+    const res = await saveReminderPreferences(user, authSource, {
+      emailRemindersEnabled: !reminderPrefs.emailRemindersEnabled,
+      timezone: reminderPrefs.timezone,
+      defaultTiming: reminderPrefs.defaultTiming,
+    });
+    setReminderPreferenceSaving(false);
+    if (!res.ok) {
+      say(res.error);
+      return;
+    }
+    setReminderPrefs(res.data.preferences);
+    if (res.data.remindersByTask) setRemindersByTask(res.data.remindersByTask);
+    say(
+      res.data.warning
+        ?? `Email deadline reminders turned ${res.data.preferences.emailRemindersEnabled ? "on" : "off"}.`,
+    );
+  };
 
   const openBrief = async (it: HistoryItem) => {
     if (!isCloud) { saveCurrent(user, it.id, it.session); onWorkspace(); return; }
@@ -880,6 +903,41 @@ export default function AccountPage({
         <section className={BOX} aria-labelledby="notif-h">
           <h2 id="notif-h" className="br-display text-[clamp(24px,3vw,32px)] font-bold">Notifications</h2>
           <p className="mt-1.5 text-[13.5px] text-[color:var(--br-ink)]/60">Overdue or upcoming tasks and briefs due within a day. Completed items are left out.</p>
+
+          <div className="mt-5 flex items-center justify-between gap-4 rounded-2xl border border-[color:var(--br-line)] bg-[color:var(--br-cream)]/50 px-4 py-3.5">
+            <div className="min-w-0">
+              <p id="email-reminders-label" className="text-[15px] font-semibold">Email deadline reminders</p>
+              <p id="email-reminders-hint" className="mt-0.5 text-[13.5px] text-[color:var(--br-ink)]/60">
+                Get an email before deadlines for your saved tasks. You can turn this off anytime.
+              </p>
+              {tasksLoading && (
+                <p role="status" className="mt-1 text-[12.5px] text-[color:var(--br-ink)]/55">Loading preference…</p>
+              )}
+              {reminderPreferenceSaving && (
+                <p role="status" className="mt-1 text-[12.5px] text-[color:var(--br-ink)]/55">Saving preference…</p>
+              )}
+              {tasksError && (
+                <p role="alert" className="mt-1 text-[12.5px] text-[#b4501f]">{tasksError}</p>
+              )}
+              {!isCloud && (
+                <p className="mt-1 text-[12.5px] text-[color:var(--br-ink)]/55">Sign in to a cloud account to receive email reminders.</p>
+              )}
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={reminderPrefs.emailRemindersEnabled}
+              aria-labelledby="email-reminders-label"
+              aria-describedby="email-reminders-hint"
+              disabled={!isCloud || tasksLoading || !!tasksError || reminderPreferenceSaving}
+              onClick={() => void handleEmailReminderToggle()}
+              className={`relative h-7 w-12 shrink-0 rounded-full transition-colors duration-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--br-orange)] disabled:cursor-not-allowed disabled:opacity-50 ${
+                reminderPrefs.emailRemindersEnabled ? "bg-[#f26430]" : "bg-[rgba(var(--br-ink-rgb),0.2)]"
+              }`}
+            >
+              <span className={`absolute left-0.5 top-0.5 h-6 w-6 rounded-full bg-white shadow transition-transform duration-300 ease-out ${reminderPrefs.emailRemindersEnabled ? "translate-x-5" : "translate-x-0"}`} />
+            </button>
+          </div>
 
           {notices.length === 0 && urgentTasks.length === 0 ? (
             <p className="mt-5 text-[15px] text-[color:var(--br-ink)]/55">Nothing needs attention right now.</p>
