@@ -15,6 +15,9 @@ const DAY = 86_400_000;
 const RESERVED_DEMO_USERNAMES = new Set(["demo_freelancer", "demo_studio"]);
 const MIGRATION_MARKER_PREFIX = "briefready:migrated:v1";
 
+export const isTrashExpired = (deletedAt: number, now: number = Date.now()): boolean =>
+  deletedAt <= now - TRASH_DAYS * DAY;
+
 export type CloudResult<T = void> = T extends void
   ? { ok: true } | { ok: false; error: string }
   : { ok: true; data: T } | { ok: false; error: string };
@@ -138,6 +141,9 @@ function isKnown(uid: string, briefId: string): boolean {
 
 function readableCloudError(message?: string): string {
   const lower = (message ?? "").toLowerCase();
+  if (lower.includes("30 days") || lower.includes("cannot be restored")) {
+    return "This brief has passed the 30-day retention period and can no longer be restored.";
+  }
   if (lower.includes("jwt") || lower.includes("not authenticated") || lower.includes("session")) {
     return "Your session expired. Please sign in again.";
   }
@@ -429,14 +435,19 @@ export async function fetchHistoryAndTrashCloud(
   if (!authRes.ok) return authRes;
   const uid = authRes.data;
 
+  const cutoff = Date.now() - TRASH_DAYS * DAY;
+  const cutoffIso = new Date(cutoff).toISOString();
+
+  // Fetch active briefs and restorable trash within the 30-day retention window.
+  // Permanent deletion of expired trash runs in PostgreSQL via public.purge_expired_trash().
   const { data, error } = await supabase
     .from("briefs")
     .select("*")
     .eq("user_id", uid)
+    .or(`deleted_at.is.null,deleted_at.gt.${cutoffIso}`)
     .order("updated_at", { ascending: false });
   if (error) return { ok: false, error: readableCloudError(error.message) };
 
-  const cutoff = Date.now() - TRASH_DAYS * DAY;
   const history: HistoryItem[] = [];
   const trash: TrashItem[] = [];
 
@@ -444,7 +455,7 @@ export async function fetchHistoryAndTrashCloud(
     markKnown(uid, row.id);
     if (row.deleted_at === null) {
       history.push(rowToHistoryItem(row));
-    } else if (Date.parse(row.deleted_at) > cutoff) {
+    } else if (!isTrashExpired(Date.parse(row.deleted_at))) {
       trash.push(rowToTrashItem(row));
     }
   }
@@ -664,6 +675,7 @@ export async function restoreBriefCloud(id: string): Promise<CloudResult<History
     const authRes = await getAuthUserId();
     if (!authRes.ok) return authRes;
     const uid = authRes.data;
+    const cutoffIso = new Date(Date.now() - TRASH_DAYS * DAY).toISOString();
 
     const { data, error } = await supabase
       .from("briefs")
@@ -671,9 +683,13 @@ export async function restoreBriefCloud(id: string): Promise<CloudResult<History
       .eq("id", id)
       .eq("user_id", uid)
       .not("deleted_at", "is", null)
+      .gt("deleted_at", cutoffIso)
       .select("*")
-      .single();
+      .maybeSingle();
     if (error) return { ok: false, error: readableCloudError(error.message) };
+    if (!data) {
+      return { ok: false, error: "This brief has passed the 30-day retention period and can no longer be restored." };
+    }
     return { ok: true, data: rowToHistoryItem(data as BriefRow) };
   });
 }

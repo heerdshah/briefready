@@ -93,7 +93,7 @@ const readTrash = (user: string): TrashItem[] => {
     const r = localStorage.getItem(key(user, "trash"));
     const all = r ? (JSON.parse(r) as TrashItem[]) : [];
     const cutoff = Date.now() - TRASH_DAYS * 86_400_000;
-    return all.filter((x) => x.deletedAt > cutoff); // older than 30 days = gone for good
+    return all.filter((x) => x.deletedAt > cutoff); // hide expired entries from local UI and restore
   } catch { return []; }
 };
 const writeTrash = (user: string, items: TrashItem[]) => {

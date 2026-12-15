@@ -7,6 +7,7 @@ import type { AuthSource, SignOutResult } from "../lib/auth";
 import {
   duplicateBriefCloud,
   fetchHistoryAndTrashCloud,
+  isTrashExpired,
   purgeTrashCloud,
   renameBriefCloud,
   restoreBriefCloud,
@@ -276,6 +277,11 @@ export default function AccountPage({
   };
 
   const handleRestore = async (id: string) => {
+    const target = trash.find((i) => i.id === id);
+    if (target && isTrashExpired(target.deletedAt)) {
+      say("This brief has passed the 30-day retention period and can no longer be restored.");
+      return;
+    }
     if (!isCloud) {
       restoreHistory(user, id);
       say("Brief restored to History");
@@ -745,7 +751,8 @@ export default function AccountPage({
             <ul className="mt-4">
               <AnimatePresence initial={false}>
                 {trash.map((it) => {
-                  const left = Math.max(1, Math.ceil((it.deletedAt + TRASH_DAYS * 86_400_000 - Date.now()) / 86_400_000));
+                  const expired = isTrashExpired(it.deletedAt);
+                  const left = expired ? 0 : Math.max(1, Math.ceil((it.deletedAt + TRASH_DAYS * 86_400_000 - Date.now()) / 86_400_000));
                   return (
                     <motion.li
                       key={it.id}
@@ -758,12 +765,17 @@ export default function AccountPage({
                     >
                       <div className="min-w-0 flex-1 basis-[240px]">
                         <p className="truncate text-[16px] font-semibold">{it.title}</p>
-                        <p className="mt-0.5 text-[13px] text-[color:var(--br-ink)]/55">Deleted {stamp(it.deletedAt)} &middot; {left} day{left === 1 ? "" : "s"} left</p>
+                        <p className="mt-0.5 text-[13px] text-[color:var(--br-ink)]/55">
+                          Deleted {stamp(it.deletedAt)} &middot;{" "}
+                          {expired ? "Retention expired (scheduled for permanent removal)" : `${left} day${left === 1 ? "" : "s"} left`}
+                        </p>
                       </div>
                       <div className="flex items-center gap-2">
-                        <button type="button" onClick={() => void handleRestore(it.id)} className={`${PILL} flex items-center gap-2 !py-1.5`}>
-                          <IconRestore className="h-4 w-4" /> Restore
-                        </button>
+                        {!expired && (
+                          <button type="button" onClick={() => void handleRestore(it.id)} className={`${PILL} flex items-center gap-2 !py-1.5`}>
+                            <IconRestore className="h-4 w-4" /> Restore
+                          </button>
+                        )}
                         <IconButton label="Delete forever" tone="danger" onClick={() => { setDeleteId(it.id); setConfirm("item"); }}><IconTrash /></IconButton>
                       </div>
                     </motion.li>
