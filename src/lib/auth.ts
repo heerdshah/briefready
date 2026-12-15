@@ -230,12 +230,46 @@ function readableSettingsError(message: string): string {
   return message || "Could not update your account. Please try again.";
 }
 
-/** Updates the signed-in Supabase user's display username metadata. */
+const RESERVED_DEMO_USERNAMES = new Set(["demo_freelancer", "demo_studio"]);
+
+function readableUsernameRpcError(message: string, code?: string): string {
+  const lower = message.toLowerCase();
+  if (
+    code === "23505" ||
+    lower.includes("duplicate key") ||
+    lower.includes("profiles_username_lower_uidx") ||
+    lower.includes("already taken") ||
+    lower.includes("already exists")
+  ) {
+    return "That username is already taken. Choose another one.";
+  }
+  if (code === "42501" || lower.includes("not authenticated") || lower.includes("session") || lower.includes("jwt")) {
+    return "Your session has expired. Please sign in again.";
+  }
+  if (code === "P0002" || lower.includes("profile not found")) {
+    return "Your cloud profile could not be found. Please sign out and sign in again.";
+  }
+  if (code === "22023") {
+    return message;
+  }
+  if (lower.includes("rate limit") || lower.includes("too many requests")) {
+    return "Too many attempts. Please wait a moment and try again.";
+  }
+  if (lower.includes("network") || lower.includes("fetch")) {
+    return "Could not reach the server. Please check your connection and try again.";
+  }
+  return message || "Could not update username. Please try again.";
+}
+
+/** Updates the signed-in Supabase user's canonical profile username and Auth metadata atomically via RPC. */
 export async function changeSupabaseUsername(currentUsername: string, next: string): Promise<AuthResult> {
   const name = next.trim();
   if (!name) return { ok: false, error: "Enter a new username." };
   if (!USERNAME_RE.test(name)) {
     return { ok: false, error: "Username must be 3 to 20 characters: letters, numbers, dot or underscore." };
+  }
+  if (RESERVED_DEMO_USERNAMES.has(name.toLowerCase())) {
+    return { ok: false, error: "That username is reserved for demo mode. Choose another one." };
   }
   if (name === currentUsername.trim()) {
     return { ok: false, error: "That is already your username." };
@@ -246,12 +280,33 @@ export async function changeSupabaseUsername(currentUsername: string, next: stri
     if (sessionErr || !sessionData.session?.user) {
       return { ok: false, error: "Your session has expired. Please sign in again." };
     }
-    const { data, error } = await supabase.auth.updateUser({
-      data: { username: name },
+
+    const { data: available, error: availErr } = await supabase.rpc("is_username_available", {
+      candidate: name,
     });
-    if (error) return { ok: false, error: readableSettingsError(error.message) };
-    if (!data.user) return { ok: false, error: "Could not update username. Please try again." };
-    return { ok: true, user: displayNameForSupabaseUser(data.user) };
+    if (availErr) {
+      return { ok: false, error: readableUsernameRpcError(availErr.message, availErr.code) };
+    }
+    if (available === false) {
+      return { ok: false, error: "That username is already taken. Choose another one." };
+    }
+
+    const { data: updatedUsername, error: rpcErr } = await supabase.rpc("change_my_username", {
+      new_username: name,
+    });
+    if (rpcErr) {
+      return { ok: false, error: readableUsernameRpcError(rpcErr.message, rpcErr.code) };
+    }
+
+    const finalName = typeof updatedUsername === "string" && updatedUsername.trim() ? updatedUsername.trim() : name;
+
+    try {
+      await supabase.auth.refreshSession();
+    } catch {
+      /* DB transaction already committed; UI updates immediately with finalName */
+    }
+
+    return { ok: true, user: finalName };
   } catch {
     return { ok: false, error: "Could not reach the authentication service. Please try again." };
   }

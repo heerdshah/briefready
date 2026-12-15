@@ -102,7 +102,7 @@ export default function AccountSettings({
       return;
     }
     if (trimmed === user) { setErr("That is already your username."); return; }
-    if (trimmed.toLowerCase() !== user.toLowerCase() && hasUserData(trimmed)) {
+    if (!isSupabase && trimmed.toLowerCase() !== user.toLowerCase() && hasUserData(trimmed)) {
       setErr("Saved briefs already exist under that username on this browser. Choose a different username.");
       return;
     }
@@ -114,11 +114,16 @@ export default function AccountSettings({
     setBusy(false);
     if (!r.ok) { setErr(r.error); return; }
 
-    const moved = moveUserData(user, r.user); // every saved brief follows the new name safely
     setNewName("");
     setPwForName("");
     onUserChanged(r.user);
     setPanel(null);
+    if (isSupabase) {
+      moveUserData(user, r.user);
+      notify(`Username changed to ${r.user}`);
+      return;
+    }
+    const moved = moveUserData(user, r.user); // every saved brief follows the new name safely
     notify(moved ? `Username changed to ${r.user}` : `Username changed to ${r.user} (existing local data kept separate)`);
   };
 
