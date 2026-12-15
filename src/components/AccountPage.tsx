@@ -5,6 +5,17 @@ import { copyText, downloadPdf } from "../lib/exportBrief";
 import { DUR, EASE_SMOOTH } from "../lib/motion";
 import type { AuthSource, SignOutResult } from "../lib/auth";
 import {
+  duplicateBriefCloud,
+  fetchHistoryAndTrashCloud,
+  purgeTrashCloud,
+  renameBriefCloud,
+  restoreBriefCloud,
+  setCurrentBriefCloud,
+  softDeleteBriefCloud,
+  toggleDoneCloud,
+  toggleStarCloud,
+} from "../lib/cloudStorage";
+import {
   deleteHistory, duplicateHistory, listHistory, listTrash, onHistoryChange, purgeTrash, renameHistory, restoreHistory,
   saveCurrent, toggleDone, toggleStar, TRASH_DAYS, type HistoryItem, type TrashItem,
 } from "../lib/storage";
@@ -108,8 +119,12 @@ export default function AccountPage({
   onSignOut: () => Promise<SignOutResult> | void;
   onUserChanged: (name: string) => void;
 }) {
-  const [items, setItems] = useState<HistoryItem[]>(() => listHistory(user));
-  const [trash, setTrash] = useState<TrashItem[]>(() => listTrash(user));
+  const isCloud = authSource === "supabase";
+  const [items, setItems] = useState<HistoryItem[]>(() => (isCloud ? [] : listHistory(user)));
+  const [trash, setTrash] = useState<TrashItem[]>(() => (isCloud ? [] : listTrash(user)));
+  const [cloudLoading, setCloudLoading] = useState<boolean>(() => isCloud);
+  const [cloudError, setCloudError] = useState<string | null>(null);
+  const [navigating, setNavigating] = useState(false);
   const [tab, setTab] = useState<Tab>("history");
   const [filter, setFilter] = useState<Filter>("all");
   const [sort, setSort] = useState<Sort>("updated");
@@ -127,11 +142,40 @@ export default function AccountPage({
   const [toast, setToast] = useState<Toast | null>(null);
   const timer = useRef<number | undefined>(undefined);
 
+  const say = useCallback((msg: string, action?: Toast["action"]) => {
+    window.clearTimeout(timer.current);
+    setToast({ id: Date.now(), msg, action });
+    timer.current = window.setTimeout(() => setToast(null), action ? 7000 : 3500);
+  }, []);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+
   useEffect(() => {
-    const refresh = () => { setItems(listHistory(user)); setTrash(listTrash(user)); };
-    refresh();
-    return onHistoryChange(refresh);
-  }, [user]);
+    if (!isCloud) {
+      setCloudLoading(false);
+      setCloudError(null);
+      const refresh = () => { setItems(listHistory(user)); setTrash(listTrash(user)); };
+      refresh();
+      return onHistoryChange(refresh);
+    }
+
+    let cancelled = false;
+    setCloudLoading(true);
+    setCloudError(null);
+    fetchHistoryAndTrashCloud(user).then((res) => {
+      if (cancelled) return;
+      setCloudLoading(false);
+      if (!res.ok) {
+        setCloudError(res.error);
+        return;
+      }
+      setItems(res.data.history);
+      setTrash(res.data.trash);
+      if (res.data.migrationError) say(res.data.migrationError);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isCloud, say, user]);
 
   useEffect(() => {
     if (!sortOpen) return;
@@ -150,13 +194,6 @@ export default function AccountPage({
     document.addEventListener("keydown", esc);
     return () => { document.removeEventListener("click", close); document.removeEventListener("keydown", esc); };
   }, [menu]);
-
-  const say = useCallback((msg: string, action?: Toast["action"]) => {
-    window.clearTimeout(timer.current);
-    setToast({ id: Date.now(), msg, action });
-    timer.current = window.setTimeout(() => setToast(null), action ? 7000 : 3500);
-  }, []);
-  useEffect(() => () => window.clearTimeout(timer.current), []);
 
   const done = items.filter((i) => i.done).length;
   const starred = items.filter((i) => i.starred).length;
@@ -186,20 +223,139 @@ export default function AccountPage({
   const filtering = query.trim() !== "" || from !== "" || to !== "" || filter !== "all";
   const clearFilters = () => { setQuery(""); setFrom(""); setTo(""); setFilter("all"); setDateOpen(false); };
 
-  const openBrief = (it: HistoryItem) => { saveCurrent(user, it.id, it.session); onWorkspace(); };
-  const newBrief = () => { saveCurrent(user, null, null); onWorkspace(); };
-
-  const remove = (it: HistoryItem) => {
-    deleteHistory(user, it.id);
-    say("Moved to Recently deleted", { label: "Undo", run: () => restoreHistory(user, it.id) });
+  const openBrief = async (it: HistoryItem) => {
+    if (!isCloud) { saveCurrent(user, it.id, it.session); onWorkspace(); return; }
+    if (navigating) return;
+    setNavigating(true);
+    const res = await setCurrentBriefCloud(user, it.id, it.session);
+    setNavigating(false);
+    if (!res.ok) { say(res.error); return; }
+    onWorkspace();
   };
-  const copy = (it: HistoryItem) => {
-    duplicateHistory(user, it.id);
+  const newBrief = async () => {
+    if (!isCloud) { saveCurrent(user, null, null); onWorkspace(); return; }
+    if (navigating) return;
+    setNavigating(true);
+    const res = await setCurrentBriefCloud(user, null, null);
+    setNavigating(false);
+    if (!res.ok) { say(res.error); return; }
+    onWorkspace();
+  };
+
+  const handleToggleDone = async (id: string, doneMessage?: string) => {
+    if (!isCloud) {
+      toggleDone(user, id);
+      if (doneMessage) say(doneMessage);
+      return;
+    }
+    const target = items.find((i) => i.id === id);
+    if (!target) return;
+    setItems((prev) => prev.map((i) => (i.id === id ? { ...i, done: !target.done } : i)));
+    const res = await toggleDoneCloud(id, !target.done);
+    if (!res.ok) {
+      setItems((prev) => prev.map((i) => (i.id === id ? target : i)));
+      say(res.error);
+      return;
+    }
+    setItems((prev) => prev.map((i) => (i.id === id ? res.data : i)));
+    if (doneMessage) say(doneMessage);
+  };
+
+  const handleToggleStar = async (id: string) => {
+    if (!isCloud) { toggleStar(user, id); return; }
+    const target = items.find((i) => i.id === id);
+    if (!target) return;
+    setItems((prev) => prev.map((i) => (i.id === id ? { ...i, starred: !target.starred } : i)));
+    const res = await toggleStarCloud(id, !target.starred);
+    if (!res.ok) {
+      setItems((prev) => prev.map((i) => (i.id === id ? target : i)));
+      say(res.error);
+      return;
+    }
+    setItems((prev) => prev.map((i) => (i.id === id ? res.data : i)));
+  };
+
+  const handleRestore = async (id: string) => {
+    if (!isCloud) {
+      restoreHistory(user, id);
+      say("Brief restored to History");
+      return;
+    }
+    const res = await restoreBriefCloud(id);
+    if (!res.ok) {
+      say(res.error);
+      return;
+    }
+    setTrash((prev) => prev.filter((i) => i.id !== id));
+    setItems((prev) => [res.data, ...prev.filter((i) => i.id !== id)]);
+    say("Brief restored to History");
+  };
+
+  const handlePurge = async (id?: string) => {
+    if (!isCloud) {
+      purgeTrash(user, id);
+      say(id ? "Brief permanently deleted" : "Recently deleted cleared");
+      return;
+    }
+    const res = await purgeTrashCloud(id);
+    if (!res.ok) {
+      say(res.error);
+      return;
+    }
+    setTrash((prev) => (id ? prev.filter((i) => i.id !== id) : []));
+    say(id ? "Brief permanently deleted" : "Recently deleted cleared");
+  };
+
+  const remove = async (it: HistoryItem) => {
+    if (!isCloud) {
+      deleteHistory(user, it.id);
+      say("Moved to Recently deleted", { label: "Undo", run: () => restoreHistory(user, it.id) });
+      return;
+    }
+    const res = await softDeleteBriefCloud(it.id);
+    if (!res.ok) {
+      say(res.error);
+      return;
+    }
+    setItems((prev) => prev.filter((i) => i.id !== it.id));
+    setTrash((prev) => [res.data, ...prev.filter((i) => i.id !== it.id)]);
+    say("Moved to Recently deleted", { label: "Undo", run: () => void handleRestore(it.id) });
+  };
+  const copy = async (it: HistoryItem) => {
+    if (!isCloud) {
+      duplicateHistory(user, it.id);
+      say("Copy created. It is in your history.");
+      return;
+    }
+    const res = await duplicateBriefCloud(it);
+    if (!res.ok) {
+      say(res.error);
+      return;
+    }
+    setItems((prev) => [res.data, ...prev]);
     say("Copy created. It is in your history.");
   };
-  const commitRename = () => {
-    if (editing) renameHistory(user, editing.id, editing.value);
+  const commitRename = async () => {
+    if (!editing) return;
+    if (!isCloud) {
+      renameHistory(user, editing.id, editing.value);
+      setEditing(null);
+      return;
+    }
+    const { id, value } = editing;
     setEditing(null);
+    const title = value.trim().slice(0, 120);
+    if (!title) return;
+    const prevItem = items.find((i) => i.id === id);
+    if (prevItem && prevItem.title === title && prevItem.renamed) return;
+    setItems((prev) => prev.map((i) => (i.id === id ? { ...i, title, renamed: true } : i)));
+    const res = await renameBriefCloud(id, title);
+    if (!res.ok) {
+      if (prevItem) setItems((prev) => prev.map((i) => (i.id === id ? prevItem : i)));
+      say(res.error);
+      return;
+    }
+    setItems((prev) => prev.map((i) => (i.id === id ? res.data : i)));
   };
 
   const notices = useMemo(() => noticesFor(items), [items]);
@@ -438,14 +594,20 @@ export default function AccountPage({
           )}
 
           {items.length === 0 ? (
-            <div className="py-10">
-              <p className="max-w-[48ch] text-[16px] leading-relaxed text-[color:var(--br-ink)]/65">
-                No briefs yet. Analyze a client message in the workspace and it is saved here, together with every follow-up reply.
-              </p>
-              <button type="button" onClick={newBrief} className={`${PILL_SOLID} mt-6 !px-6 !py-3 !text-[15px]`}>
-                Open the workspace
-              </button>
-            </div>
+            cloudLoading ? (
+              <p className="py-10 text-[15px] text-[color:var(--br-ink)]/60">Loading your saved briefs...</p>
+            ) : cloudError ? (
+              <p className="py-10 text-[15px] text-[color:var(--br-amber)]">{cloudError}</p>
+            ) : (
+              <div className="py-10">
+                <p className="max-w-[48ch] text-[16px] leading-relaxed text-[color:var(--br-ink)]/65">
+                  No briefs yet. Analyze a client message in the workspace and it is saved here, together with every follow-up reply.
+                </p>
+                <button type="button" onClick={newBrief} className={`${PILL_SOLID} mt-6 !px-6 !py-3 !text-[15px]`}>
+                  Open the workspace
+                </button>
+              </div>
+            )
           ) : shown.length === 0 ? (
             <p className="mt-6 border-t border-[color:var(--br-line)] pt-8 text-[15px] text-[color:var(--br-ink)]/60">
               {filter === "starred" && !query && !from && !to ? "No favourites yet. Tap the star on a brief to add it here." : "No briefs match your search or filters."}
@@ -470,7 +632,7 @@ export default function AccountPage({
                       className="border-t border-[color:var(--br-line)] py-6"
                     >
                       <div className="flex flex-wrap items-start gap-x-4 gap-y-1 sm:flex-nowrap">
-                        <Tick on={it.done} onClick={() => toggleDone(user, it.id)} label={it.done ? "Mark as not completed" : "Mark as completed"} />
+                        <Tick on={it.done} onClick={() => void handleToggleDone(it.id)} label={it.done ? "Mark as not completed" : "Mark as completed"} />
 
                         <div className="min-w-0 flex-1">
                           {isEditing ? (
@@ -492,7 +654,7 @@ export default function AccountPage({
 
                         {/* right-hand side of the box: star, rename, duplicate, export, delete */}
                         <div className="order-last flex w-full items-center pl-[34px] sm:order-none sm:-mr-1.5 sm:-mt-1 sm:w-auto sm:shrink-0 sm:pl-0">
-                          <IconButton label={it.starred ? "Remove from favourites" : "Add to favourites"} tone="star" pressed={!!it.starred} onClick={() => toggleStar(user, it.id)}>
+                          <IconButton label={it.starred ? "Remove from favourites" : "Add to favourites"} tone="star" pressed={!!it.starred} onClick={() => void handleToggleStar(it.id)}>
                             <IconStar on={!!it.starred} />
                           </IconButton>
                           <IconButton label="Rename" onClick={() => setEditing({ id: it.id, value: it.title })}><IconPencil /></IconButton>
@@ -572,7 +734,13 @@ export default function AccountPage({
           <p className="mt-1.5 text-[13.5px] text-[color:var(--br-ink)]/60">Deleted briefs stay here for {TRASH_DAYS} days. Restore one to bring it back to History.</p>
 
           {trash.length === 0 ? (
-            <p className="mt-5 text-[15px] text-[color:var(--br-ink)]/55">Nothing deleted.</p>
+            cloudLoading ? (
+              <p className="mt-5 text-[15px] text-[color:var(--br-ink)]/55">Loading recently deleted briefs...</p>
+            ) : cloudError ? (
+              <p className="mt-5 text-[15px] text-[color:var(--br-amber)]">{cloudError}</p>
+            ) : (
+              <p className="mt-5 text-[15px] text-[color:var(--br-ink)]/55">Nothing deleted.</p>
+            )
           ) : (
             <ul className="mt-4">
               <AnimatePresence initial={false}>
@@ -593,7 +761,7 @@ export default function AccountPage({
                         <p className="mt-0.5 text-[13px] text-[color:var(--br-ink)]/55">Deleted {stamp(it.deletedAt)} &middot; {left} day{left === 1 ? "" : "s"} left</p>
                       </div>
                       <div className="flex items-center gap-2">
-                        <button type="button" onClick={() => { restoreHistory(user, it.id); say("Brief restored to History"); }} className={`${PILL} flex items-center gap-2 !py-1.5`}>
+                        <button type="button" onClick={() => void handleRestore(it.id)} className={`${PILL} flex items-center gap-2 !py-1.5`}>
                           <IconRestore className="h-4 w-4" /> Restore
                         </button>
                         <IconButton label="Delete forever" tone="danger" onClick={() => { setDeleteId(it.id); setConfirm("item"); }}><IconTrash /></IconButton>
@@ -629,7 +797,7 @@ export default function AccountPage({
                     transition={{ duration: DUR.fast, ease: EASE_SMOOTH }}
                     className="border-t border-[color:var(--br-line)] py-5"
                   >
-                    <NoticeCard n={n} onOpen={() => openBrief(n.item)} onDone={() => { toggleDone(user, n.id); say("Marked as complete"); }} />
+                    <NoticeCard n={n} onOpen={() => openBrief(n.item)} onDone={() => void handleToggleDone(n.id, "Marked as complete")} />
                   </motion.li>
                 ))}
               </AnimatePresence>
@@ -653,7 +821,7 @@ export default function AccountPage({
         body="All briefs in Recently Deleted will be permanently deleted. This action cannot be undone."
         confirmLabel="Yes, delete all"
         onCancel={() => setConfirm(null)}
-        onConfirm={() => { setConfirm(null); purgeTrash(user); say("Recently deleted cleared"); }}
+        onConfirm={() => { setConfirm(null); void handlePurge(); }}
       />
       <ConfirmDialog
         open={confirm === "item"}
@@ -666,8 +834,7 @@ export default function AccountPage({
           const id = deleteId;
           setConfirm(null);
           setDeleteId(null);
-          purgeTrash(user, id);
-          say("Brief permanently deleted");
+          void handlePurge(id);
         }}
       />
       <ConfirmDialog

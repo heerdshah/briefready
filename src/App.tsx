@@ -152,7 +152,15 @@ export default function App() {
           onUserChanged={(name) => setAuth((prev) => (prev ? { ...prev, user: name } : prev))}
         />
       ) : user ? (
-        <Workspace key={user} user={user} seed={seed} onSeedUsed={() => setSeed("")} onHome={toWorkspace} onAccount={toAccount} />
+        <Workspace
+          key={`${user}:${auth?.source ?? "demo"}`}
+          user={user}
+          authSource={auth?.source ?? "demo"}
+          seed={seed}
+          onSeedUsed={() => setSeed("")}
+          onHome={toWorkspace}
+          onAccount={toAccount}
+        />
       ) : (
         <Landing onEnter={open} onAuthed={authed} authFocus={authFocus} />
       )}

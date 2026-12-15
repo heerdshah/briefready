@@ -5,7 +5,15 @@ import type { Tool } from "../../engine/compose";
 import { applyAlert, clientConfirmed, confirmField, dismissAlert, reopenField, setSuggestion, type ReconcileStage } from "../../engine/reconcile";
 import { spansOf, type Alert, type ReplyReport, type Session, type Source } from "../../engine/types";
 import { analyzeBrief, reconcileReply } from "../../lib/api";
-import { loadCurrent, newId, saveCurrent, upsertHistory } from "../../lib/storage";
+import type { AuthSource } from "../../lib/auth";
+import {
+  alignMessageTimes,
+  createCloudBriefId,
+  fetchCurrentBriefCloud,
+  saveBriefCloud,
+  setCurrentBriefCloud,
+} from "../../lib/cloudStorage";
+import { loadCurrent, newId, saveCurrent, titleOf, upsertHistory } from "../../lib/storage";
 import { DUR, EASE_SMOOTH, modalBackdropVariants, modalSurfaceVariants, tabContentVariants } from "../../lib/motion";
 import { AnimatedScore, SubtleNumber } from "./AnimatedNumber";
 import BriefPane from "./BriefPane";
@@ -108,10 +116,27 @@ function ConflictModal({ a, onYes, onNo }: { a: Alert; onYes: () => void; onNo: 
   );
 }
 
-export default function Workspace({ user, seed, onSeedUsed, onHome, onAccount }: { user: string; seed: string; onSeedUsed: () => void; onHome: () => void; onAccount: () => void }) {
-  const saved = useRef(seed ? null : loadCurrent(user));
+export default function Workspace({
+  user,
+  authSource = "demo",
+  seed,
+  onSeedUsed,
+  onHome,
+  onAccount,
+}: {
+  user: string;
+  authSource?: AuthSource;
+  seed: string;
+  onSeedUsed: () => void;
+  onHome: () => void;
+  onAccount: () => void;
+}) {
+  const isCloud = authSource === "supabase";
+  const saved = useRef(seed || isCloud ? null : loadCurrent(user));
   const briefId = useRef<string | null>(saved.current?.id ?? null);
   const [session, setSession] = useState<Session | null>(() => saved.current?.session ?? null);
+  const [hydrating, setHydrating] = useState<boolean>(() => isCloud && !seed);
+  const [cloudError, setCloudError] = useState<string | null>(null);
   const [step, setStep] = useState<number | null>(null);
   const [replyStage, setReplyStage] = useState<ReconcileStage | null>(null);
   const [tab, setTab] = useState<TabId>("brief");
@@ -130,15 +155,11 @@ export default function Workspace({ user, seed, onSeedUsed, onHome, onAccount }:
 
   const started = useRef(false);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hydratedSessionRef = useRef<Session | null>(null);
+  const msgTimesRef = useRef<Record<string, number>>({});
+  const briefMetaRef = useRef<{ title?: string; renamed: boolean }>({ renamed: false });
+  const hydrationGenRef = useRef(0);
   const draft = useDraft(session);
-
-  // Every change is saved to this account: the open brief, and its entry in the history list
-  useEffect(() => {
-    if (!session) { saveCurrent(user, null, null); return; }
-    if (!briefId.current) briefId.current = newId();
-    saveCurrent(user, briefId.current, session);
-    upsertHistory(user, briefId.current, session);
-  }, [session, user]);
 
   const showToast = useCallback((title: string, detail?: string, tone: ToastData["tone"] = "green") => {
     if (toastTimer.current) clearTimeout(toastTimer.current);
@@ -146,6 +167,68 @@ export default function Workspace({ user, seed, onSeedUsed, onHome, onAccount }:
     setToast({ id, title, detail, tone });
     toastTimer.current = setTimeout(() => setToast(null), 3800);
   }, []);
+
+  // Load active cloud brief on mount for authenticated Supabase users.
+  useEffect(() => {
+    if (!isCloud || seed) {
+      setHydrating(false);
+      return;
+    }
+    let cancelled = false;
+    const gen = ++hydrationGenRef.current;
+    setHydrating(true);
+    setCloudError(null);
+    fetchCurrentBriefCloud(user).then((res) => {
+      if (cancelled || hydrationGenRef.current !== gen) return;
+      setHydrating(false);
+      if (!res.ok) {
+        setCloudError(res.error);
+        return;
+      }
+      if (!res.data) return;
+      briefId.current = res.data.id;
+      msgTimesRef.current = { ...(res.data.times ?? {}) };
+      briefMetaRef.current = { title: res.data.title, renamed: !!res.data.renamed };
+      hydratedSessionRef.current = res.data.session;
+      setSession(res.data.session);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isCloud, seed, user]);
+
+  // Every change is saved to this account: the open brief, and its entry in the history list
+  useEffect(() => {
+    if (!isCloud) {
+      if (!session) { saveCurrent(user, null, null); return; }
+      if (!briefId.current) briefId.current = newId();
+      saveCurrent(user, briefId.current, session);
+      upsertHistory(user, briefId.current, session);
+      return;
+    }
+    if (!session) return;
+    if (hydratedSessionRef.current === session) return;
+    hydratedSessionRef.current = null;
+    if (!session.messages.length) return;
+    if (!briefId.current) briefId.current = createCloudBriefId();
+    const id = briefId.current;
+    const nextTimes = alignMessageTimes(msgTimesRef.current, session.messages, Date.now());
+    msgTimesRef.current = nextTimes;
+    const title = briefMetaRef.current.renamed && briefMetaRef.current.title
+      ? briefMetaRef.current.title
+      : titleOf(session);
+    void saveBriefCloud(user, id, session, {
+      title,
+      renamed: briefMetaRef.current.renamed,
+      messageTimes: nextTimes,
+    }).then((res) => {
+      if (!res.ok) {
+        showToast("Could not save to cloud", res.error, "amber");
+      } else {
+        setCloudError(null);
+      }
+    });
+  }, [isCloud, session, showToast, user]);
 
   const triggerFlash = useCallback((ids: string[]) => {
     if (!ids.length) return;
@@ -166,6 +249,9 @@ export default function Workspace({ user, seed, onSeedUsed, onHome, onAccount }:
   const run = useCallback(async (text: string) => {
     const t = text.trim();
     if (!t) return;
+    hydrationGenRef.current += 1;
+    setHydrating(false);
+    setCloudError(null);
     setReport(null);
     setTab("brief");
     setActive(null);
@@ -177,6 +263,9 @@ export default function Workspace({ user, seed, onSeedUsed, onHome, onAccount }:
     setAnalysisKey((k) => k + 1);
     setBriefStagger(true);
     briefId.current = null; // a new message is a new brief in the history
+    msgTimesRef.current = {};
+    briefMetaRef.current = { renamed: false };
+    hydratedSessionRef.current = null;
     setSession(next);
     setStep(null);
   }, []);
@@ -250,13 +339,24 @@ export default function Workspace({ user, seed, onSeedUsed, onHome, onAccount }:
   };
 
   const resetBrief = () => {
+    hydrationGenRef.current += 1;
+    setHydrating(false);
+    setCloudError(null);
     briefId.current = null;
+    msgTimesRef.current = {};
+    briefMetaRef.current = { renamed: false };
+    hydratedSessionRef.current = null;
     setSession(null);
     setReport(null);
     setActive(null);
     setWhatIfIds([]);
     setDeliverPrompt(null);
     setToast(null);
+    if (isCloud) {
+      void setCurrentBriefCloud(user, null, null).then((res) => {
+        if (!res.ok) showToast("Could not update active brief", res.error, "amber");
+      });
+    }
   };
 
   const r = session ? readiness(session) : null;
@@ -338,6 +438,16 @@ export default function Workspace({ user, seed, onSeedUsed, onHome, onAccount }:
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: DUR.fast, delay: 0.1, ease: EASE_SMOOTH }}
             >
+              {hydrating && step === null && (
+                <p role="status" className="mb-4 text-[14px] text-[color:var(--br-ink)]/60">
+                  Loading your saved brief...
+                </p>
+              )}
+              {!hydrating && cloudError && step === null && (
+                <p role="alert" className="mb-4 text-[14px] text-[color:var(--br-amber)]">
+                  {cloudError}
+                </p>
+              )}
               {step !== null && (
                 <p role="status" className="mb-4 text-[14px] text-[color:var(--br-ink)]/60">
                   <span className="t-think-shimmer font-semibold" data-text={`${STAGES[step - 1]}...`}>
