@@ -1,5 +1,6 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { useEffect, useState } from "react";
+import type { AuthSource } from "../lib/auth";
 import HeroAnimation from "./HeroAnimation";
 import Footer from "./Footer";
 import Navbar, { MobileMenu, NavButton, NavLink } from "./Navbar";
@@ -24,7 +25,7 @@ export default function Landing({
   authFocus,
 }: {
   onEnter: (brief: string) => void;
-  onAuthed: (user: string) => void;
+  onAuthed: (user: string, source: AuthSource) => void;
   authFocus: number;
 }) {
   const [authOpen, setAuthOpen] = useState(false);

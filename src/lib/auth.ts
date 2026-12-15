@@ -1,17 +1,24 @@
 /**
- * Front-end-only accounts for the prototype.
- * Accounts live in this browser's localStorage. Passwords are salted and hashed (SHA-256), never stored as plain text.
- * To move to a real backend later, replace signUp / signIn / signOut / getUser with API calls; the rest of the app only uses these four.
+ * Front-end-only accounts for the prototype, with Supabase Auth registration added incrementally.
+ * Legacy local accounts live in this browser's localStorage until login/session/account settings are migrated.
  */
+import { supabase } from "./supabase";
 
 const USERS = "briefready:users:v1";
 const CURRENT = "briefready:user:v1";
 
 interface UserRec { name: string; salt: string; hash: string; created: number }
 type UserMap = Record<string, UserRec>;
+export type AuthSource = "supabase" | "demo";
+export interface AuthSession { user: string; source: AuthSource }
 export type AuthResult = { ok: true; user: string } | { ok: false; error: string };
+export type SignOutResult = { ok: true } | { ok: false; error: string };
+export type SignUpResult =
+  | { ok: true; user: string; email: string; needsConfirmation: boolean }
+  | { ok: false; error: string };
 
-const USERNAME_RE = /^[A-Za-z0-9_.]{3,20}$/;
+export const USERNAME_RE = /^[A-Za-z0-9_.]{3,20}$/;
+export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export const MIN_PASSWORD = 6;
 
 const readUsers = (): UserMap => {
@@ -55,7 +62,68 @@ const setCurrent = (name: string | null) => {
   try { if (name) localStorage.setItem(CURRENT, name); else localStorage.removeItem(CURRENT); } catch { /* storage unavailable */ }
 };
 
-export async function signUp(username: string, password: string): Promise<AuthResult> {
+function readableSignUpError(message: string): string {
+  const lower = message.toLowerCase();
+  if (lower.includes("already registered") || lower.includes("already been registered")) {
+    return "An account with this email already exists. Try signing in instead.";
+  }
+  if (lower.includes("rate limit") || lower.includes("too many requests") || lower.includes("email rate")) {
+    return "Too many registration attempts. Please wait a moment and try again.";
+  }
+  if (lower.includes("invalid") && lower.includes("email")) {
+    return "Enter a valid email address.";
+  }
+  if (lower.includes("password")) {
+    return message;
+  }
+  return message || "Could not create your account. Please try again.";
+}
+
+/** Registers a new user via Supabase Auth with email, password, and username metadata. */
+export async function signUp(username: string, email: string, password: string): Promise<SignUpResult> {
+  const name = username.trim();
+  const mail = email.trim().toLowerCase();
+  if (!name || !mail || !password) {
+    return { ok: false, error: "Please fill in all required fields." };
+  }
+  if (!USERNAME_RE.test(name)) {
+    return { ok: false, error: "Username must be 3 to 20 characters: letters, numbers, dot or underscore." };
+  }
+  if (!EMAIL_RE.test(mail)) {
+    return { ok: false, error: "Enter a valid email address." };
+  }
+  if (password.length < MIN_PASSWORD) {
+    return { ok: false, error: `Password must be at least ${MIN_PASSWORD} characters.` };
+  }
+
+  try {
+    const { data, error } = await supabase.auth.signUp({
+      email: mail,
+      password,
+      options: {
+        data: { username: name },
+      },
+    });
+    if (error) return { ok: false, error: readableSignUpError(error.message) };
+    if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+      return { ok: false, error: "An account with this email already exists. Try signing in instead." };
+    }
+    if (!data.user) {
+      return { ok: false, error: "Could not create your account. Please try again." };
+    }
+    return {
+      ok: true,
+      user: name,
+      email: data.user.email ?? mail,
+      needsConfirmation: !data.session,
+    };
+  } catch {
+    return { ok: false, error: "Could not reach the authentication service. Please check your connection and try again." };
+  }
+}
+
+/** Legacy local-only signup preserved exclusively for the prototype demo buttons until login is migrated. */
+export async function signUpLocal(username: string, password: string): Promise<AuthResult> {
   const name = username.trim();
   if (!USERNAME_RE.test(name)) return { ok: false, error: "Username must be 3 to 20 characters: letters, numbers, dot or underscore." };
   if (password.length < MIN_PASSWORD) return { ok: false, error: `Password must be at least ${MIN_PASSWORD} characters.` };
@@ -68,7 +136,54 @@ export async function signUp(username: string, password: string): Promise<AuthRe
   return { ok: true, user: name };
 }
 
-export async function signIn(username: string, password: string): Promise<AuthResult> {
+function readableSignInError(message: string): string {
+  const lower = message.toLowerCase();
+  if (lower.includes("email not confirmed") || lower.includes("not confirmed")) {
+    return "Please verify your email address before signing in. Check your inbox for the confirmation link.";
+  }
+  if (lower.includes("invalid login credentials") || lower.includes("invalid credentials")) {
+    return "Incorrect email or password.";
+  }
+  if (lower.includes("rate limit") || lower.includes("too many requests")) {
+    return "Too many sign-in attempts. Please wait a moment and try again.";
+  }
+  return "Could not sign in. Please check your email and password and try again.";
+}
+
+/** Extracts display username from a Supabase User, falling back to email only if username metadata is missing. */
+export function displayNameForSupabaseUser(user: { email?: string; user_metadata?: Record<string, unknown> }): string {
+  const metaUsername = typeof user.user_metadata?.username === "string" ? user.user_metadata.username.trim() : "";
+  return metaUsername || user.email || "User";
+}
+
+/** Signs in a user with email and password via Supabase Auth. */
+export async function signIn(email: string, password: string): Promise<AuthResult> {
+  const mail = email.trim().toLowerCase();
+  if (!mail || !password) {
+    return { ok: false, error: "Enter your email and password." };
+  }
+  if (!EMAIL_RE.test(mail)) {
+    return { ok: false, error: "Enter a valid email address." };
+  }
+
+  try {
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email: mail,
+      password,
+    });
+    if (error) return { ok: false, error: readableSignInError(error.message) };
+    if (!data.user || !data.session) {
+      return { ok: false, error: "Could not start a session. Please try again." };
+    }
+    setCurrent(null); // clear any leftover local demo session pointer
+    return { ok: true, user: displayNameForSupabaseUser(data.user) };
+  } catch {
+    return { ok: false, error: "Could not reach the authentication service. Please check your connection and try again." };
+  }
+}
+
+/** Legacy local-only sign-in preserved exclusively for the prototype demo buttons. */
+export async function signInLocal(username: string, password: string): Promise<AuthResult> {
   const name = username.trim();
   if (!name || !password) return { ok: false, error: "Enter your username and password." };
   const rec = readUsers()[name.toLowerCase()];
@@ -78,12 +193,108 @@ export async function signIn(username: string, password: string): Promise<AuthRe
   return { ok: true, user: rec.name };
 }
 
-export const signOut = () => setCurrent(null);
+/** Ends the active Supabase session. Returns an error result without claiming logout if Supabase fails. */
+export async function signOut(): Promise<SignOutResult> {
+  try {
+    const { error } = await supabase.auth.signOut();
+    if (error) {
+      return { ok: false, error: error.message || "Could not sign out. Please try again." };
+    }
+    setCurrent(null);
+    return { ok: true };
+  } catch {
+    return { ok: false, error: "Could not reach the authentication service to sign out. Please try again." };
+  }
+}
+
+/** Ends a local-only demo session without touching Supabase. */
+export const signOutLocal = () => setCurrent(null);
 
 /** Checks a password for the signed-in account without changing anything. */
 export async function verifyPassword(username: string, password: string): Promise<boolean> {
   const rec = readUsers()[username.toLowerCase()];
   return !!rec && (await digest(rec.salt + password)) === rec.hash;
+}
+
+function readableSettingsError(message: string): string {
+  const lower = message.toLowerCase();
+  if (lower.includes("same password") || lower.includes("different from the old password")) {
+    return "Choose a password different from your current one.";
+  }
+  if (lower.includes("rate limit") || lower.includes("too many requests")) {
+    return "Too many attempts. Please wait a moment and try again.";
+  }
+  if (lower.includes("session") || lower.includes("not authenticated") || lower.includes("jwt")) {
+    return "Your session has expired. Please sign in again.";
+  }
+  return message || "Could not update your account. Please try again.";
+}
+
+/** Updates the signed-in Supabase user's display username metadata. */
+export async function changeSupabaseUsername(currentUsername: string, next: string): Promise<AuthResult> {
+  const name = next.trim();
+  if (!name) return { ok: false, error: "Enter a new username." };
+  if (!USERNAME_RE.test(name)) {
+    return { ok: false, error: "Username must be 3 to 20 characters: letters, numbers, dot or underscore." };
+  }
+  if (name === currentUsername.trim()) {
+    return { ok: false, error: "That is already your username." };
+  }
+
+  try {
+    const { data: sessionData, error: sessionErr } = await supabase.auth.getSession();
+    if (sessionErr || !sessionData.session?.user) {
+      return { ok: false, error: "Your session has expired. Please sign in again." };
+    }
+    const { data, error } = await supabase.auth.updateUser({
+      data: { username: name },
+    });
+    if (error) return { ok: false, error: readableSettingsError(error.message) };
+    if (!data.user) return { ok: false, error: "Could not update username. Please try again." };
+    return { ok: true, user: displayNameForSupabaseUser(data.user) };
+  } catch {
+    return { ok: false, error: "Could not reach the authentication service. Please try again." };
+  }
+}
+
+/** Verifies the current password via Supabase signInWithPassword, then updates to the new password. */
+export async function changeSupabasePassword(current: string, next: string): Promise<AuthResult> {
+  if (!current || !next) {
+    return { ok: false, error: "Enter your current password and a new password." };
+  }
+  if (next.length < MIN_PASSWORD) {
+    return { ok: false, error: `New password must be at least ${MIN_PASSWORD} characters.` };
+  }
+  if (next === current) {
+    return { ok: false, error: "Choose a password different from the current one." };
+  }
+
+  try {
+    const { data: sessionData, error: sessionErr } = await supabase.auth.getSession();
+    const email = sessionData.session?.user?.email;
+    if (sessionErr || !email) {
+      return { ok: false, error: "Your session has expired. Please sign in again." };
+    }
+
+    const { error: verifyErr } = await supabase.auth.signInWithPassword({
+      email,
+      password: current,
+    });
+    if (verifyErr) {
+      const lower = verifyErr.message.toLowerCase();
+      if (lower.includes("rate limit") || lower.includes("too many requests")) {
+        return { ok: false, error: "Too many attempts. Please wait a moment and try again." };
+      }
+      return { ok: false, error: "Your current password is wrong." };
+    }
+
+    const { data, error: updateErr } = await supabase.auth.updateUser({ password: next });
+    if (updateErr) return { ok: false, error: readableSettingsError(updateErr.message) };
+    if (!data.user) return { ok: false, error: "Could not update password. Please try again." };
+    return { ok: true, user: displayNameForSupabaseUser(data.user) };
+  } catch {
+    return { ok: false, error: "Could not reach the authentication service. Please try again." };
+  }
 }
 
 export async function changePassword(username: string, current: string, next: string): Promise<AuthResult> {

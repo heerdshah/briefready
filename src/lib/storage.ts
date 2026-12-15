@@ -170,17 +170,43 @@ export function duplicateHistory(user: string, id: string): string | null {
 /* ---------- account-level data moves ---------- */
 const NAMES = ["current", "history", "trash"];
 
-/** When a username changes, every saved brief moves with it. */
-export function moveUserData(from: string, to: string) {
-  if (from.toLowerCase() === to.toLowerCase()) return;
+/** Checks whether a username key already holds non-empty brief data in localStorage. */
+export function hasUserData(user: string): boolean {
+  try {
+    const cur = localStorage.getItem(key(user, "current"));
+    if (cur && cur !== "null") return true;
+    const hist = localStorage.getItem(key(user, "history"));
+    if (hist && JSON.parse(hist).length > 0) return true;
+    const trash = localStorage.getItem(key(user, "trash"));
+    if (trash && JSON.parse(trash).length > 0) return true;
+  } catch { /* storage unavailable or malformed */ }
+  return false;
+}
+
+/** When a username changes, every saved brief moves with it safely without overwriting another user's data. */
+export function moveUserData(from: string, to: string): boolean {
+  if (from.toLowerCase() === to.toLowerCase()) return true;
+  if (hasUserData(to)) return false;
+  const moved: string[] = [];
   try {
     for (const n of NAMES) {
       const v = localStorage.getItem(key(from, n));
-      if (v !== null) localStorage.setItem(key(to, n), v);
+      if (v !== null) {
+        localStorage.setItem(key(to, n), v);
+        moved.push(n);
+      }
+    }
+    for (const n of moved) {
       localStorage.removeItem(key(from, n));
     }
-  } catch { /* storage unavailable */ }
-  notify();
+    notify();
+    return true;
+  } catch {
+    for (const n of moved) {
+      try { localStorage.removeItem(key(to, n)); } catch { /* ignore rollback error */ }
+    }
+    return false;
+  }
 }
 
 /** Removes every brief of an account (used when the account is deleted). */

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { briefMarkdown } from "../engine/compose";
 import { copyText, downloadPdf } from "../lib/exportBrief";
 import { DUR, EASE_SMOOTH } from "../lib/motion";
+import type { AuthSource, SignOutResult } from "../lib/auth";
 import {
   deleteHistory, duplicateHistory, listHistory, listTrash, onHistoryChange, purgeTrash, renameHistory, restoreHistory,
   saveCurrent, toggleDone, toggleStar, TRASH_DAYS, type HistoryItem, type TrashItem,
@@ -94,15 +95,17 @@ function NoticeCard({ n, onOpen, onDone }: { n: Notice; onOpen: () => void; onDo
 /** Full-page user view: who is signed in, the history box, recently deleted, and settings. */
 export default function AccountPage({
   user,
+  authSource,
   onHome,
   onWorkspace,
   onSignOut,
   onUserChanged,
 }: {
   user: string;
+  authSource: AuthSource;
   onHome: () => void;
   onWorkspace: () => void;
-  onSignOut: () => void;
+  onSignOut: () => Promise<SignOutResult> | void;
   onUserChanged: (name: string) => void;
 }) {
   const [items, setItems] = useState<HistoryItem[]>(() => listHistory(user));
@@ -638,7 +641,7 @@ export default function AccountPage({
           {tab === "settings" && (
 <>
         {/* ---------- Settings box ---------- */}
-        <AccountSettings user={user} onUserChanged={onUserChanged} onAccountDeleted={onSignOut} notify={say} />
+        <AccountSettings user={user} authSource={authSource} onUserChanged={onUserChanged} onAccountDeleted={onSignOut} notify={say} />
 </>
           )}
         </motion.div>
@@ -673,7 +676,11 @@ export default function AccountPage({
         body="Are you sure you want to sign out? You will need to sign in again to see your briefs."
         confirmLabel="Yes, sign out"
         onCancel={() => setConfirm(null)}
-        onConfirm={() => { setConfirm(null); onSignOut(); }}
+        onConfirm={async () => {
+          setConfirm(null);
+          const res = await onSignOut();
+          if (res && !res.ok) say(res.error);
+        }}
       />
       <Toaster toast={toast} onClose={() => setToast(null)} />
       <Footer />
