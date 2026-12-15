@@ -22,9 +22,19 @@ import {
 } from "../lib/storage";
 import AccountSettings from "./account/AccountSettings";
 import {
-  BOX, FIELD, IconClose, IconCopy, IconExport, IconPencil, IconRestore, IconSearch, IconStar, IconTrash, IconButton, IconBell, IconGear, IconHistory, IconSignOut, ConfirmDialog, PILL, PILL_SOLID, Toaster, type Toast,
+  BOX, FIELD, IconClose, IconCopy, IconExport, IconPencil, IconRestore, IconSearch, IconStar, IconTrash, IconButton, IconBell, IconGear, IconHistory, IconSignOut, IconTasks, ConfirmDialog, PILL, PILL_SOLID, Toaster, type Toast,
 } from "./account/bits";
+import TaskManager from "./tasks/TaskManager";
 import { noticesFor, type Notice } from "../lib/deadlines";
+import { classifyTaskDeadline, detectBrowserTimeZone, formatDeadlineInZone } from "../lib/reminderMath";
+import {
+  loadReminderData,
+  syncAllRemindersIfCloud,
+  toggleTaskComplete,
+  type BriefTask,
+  type ReminderPreferences,
+  type TaskReminder,
+} from "../lib/reminders";
 import Footer from "./Footer";
 import Navbar, { NavPills } from "./Navbar";
 
@@ -32,7 +42,7 @@ const stamp = (t: number) =>
   new Date(t).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
 
 type Filter = "all" | "open" | "done" | "starred";
-type Tab = "history" | "trash" | "notifications" | "settings";
+type Tab = "history" | "tasks" | "trash" | "notifications" | "settings";
 type Sort = "updated" | "newest" | "oldest" | "status";
 
 const shortDate = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString(undefined, { day: "numeric", month: "short" });
@@ -125,6 +135,16 @@ export default function AccountPage({
   const [trash, setTrash] = useState<TrashItem[]>(() => (isCloud ? [] : listTrash(user)));
   const [cloudLoading, setCloudLoading] = useState<boolean>(() => isCloud);
   const [cloudError, setCloudError] = useState<string | null>(null);
+  const [tasks, setTasks] = useState<BriefTask[]>([]);
+  const [remindersByTask, setRemindersByTask] = useState<Record<string, TaskReminder>>({});
+  const [reminderPrefs, setReminderPrefs] = useState<ReminderPreferences>(() => ({
+    emailRemindersEnabled: false,
+    timezone: detectBrowserTimeZone(),
+    defaultTiming: "auto",
+    updatedAt: null,
+  }));
+  const [tasksLoading, setTasksLoading] = useState(true);
+  const [tasksError, setTasksError] = useState<string | null>(null);
   const [navigating, setNavigating] = useState(false);
   const [tab, setTab] = useState<Tab>("history");
   const [filter, setFilter] = useState<Filter>("all");
@@ -177,6 +197,26 @@ export default function AccountPage({
       cancelled = true;
     };
   }, [isCloud, say, user]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setTasksLoading(true);
+    setTasksError(null);
+    loadReminderData(user, authSource).then((res) => {
+      if (cancelled) return;
+      setTasksLoading(false);
+      if (!res.ok) {
+        setTasksError(res.error);
+        return;
+      }
+      setTasks(res.data.tasks);
+      setReminderPrefs(res.data.preferences);
+      setRemindersByTask(res.data.remindersByTask);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [authSource, user]);
 
   useEffect(() => {
     if (!sortOpen) return;
@@ -260,6 +300,7 @@ export default function AccountPage({
     }
     setItems((prev) => prev.map((i) => (i.id === id ? res.data : i)));
     if (doneMessage) say(doneMessage);
+    if (!res.data.done) void syncAllRemindersIfCloud(authSource);
   };
 
   const handleToggleStar = async (id: string) => {
@@ -295,6 +336,14 @@ export default function AccountPage({
     setTrash((prev) => prev.filter((i) => i.id !== id));
     setItems((prev) => [res.data, ...prev.filter((i) => i.id !== id)]);
     say("Brief restored to History");
+    void syncAllRemindersIfCloud(authSource).then(() =>
+      loadReminderData(user, authSource).then((r) => {
+        if (r.ok) {
+          setTasks(r.data.tasks);
+          setRemindersByTask(r.data.remindersByTask);
+        }
+      }),
+    );
   };
 
   const handlePurge = async (id?: string) => {
@@ -365,11 +414,21 @@ export default function AccountPage({
   };
 
   const notices = useMemo(() => noticesFor(items), [items]);
+  const urgentTasks = useMemo(
+    () =>
+      tasks.filter((t) => {
+        const u = classifyTaskDeadline(t);
+        return u === "overdue" || u === "due_soon";
+      }),
+    [tasks],
+  );
+  const openTasksCount = useMemo(() => tasks.filter((t) => !t.completedAt).length, [tasks]);
 
   const sections: [Tab, string, JSX.Element, number?][] = [
     ["history", "History", <IconHistory key="h" />, items.length],
+    ["tasks", "Tasks", <IconTasks key="tk" />, openTasksCount],
     ["trash", "Recently deleted", <IconTrash key="t" />, trash.length],
-    ["notifications", "Notifications", <IconBell key="n" />, notices.length],
+    ["notifications", "Notifications", <IconBell key="n" />, notices.length + urgentTasks.length],
     ["settings", "Settings", <IconGear key="s" />],
   ];
 
@@ -410,7 +469,7 @@ export default function AccountPage({
             </button>
           </div>
 
-          <nav className="mt-3 grid grid-cols-2 gap-1 rounded-3xl sm:grid-cols-4 border border-[color:var(--br-line)] bg-[color:var(--br-surface)] p-1.5 sm:p-2 lg:flex lg:flex-col lg:gap-1.5">
+          <nav className="mt-3 grid grid-cols-2 gap-1 rounded-3xl sm:grid-cols-5 border border-[color:var(--br-line)] bg-[color:var(--br-surface)] p-1.5 sm:p-2 lg:flex lg:flex-col lg:gap-1.5">
             {sections.map(([id, label, icon, n]) => (
               <button
                 key={id}
@@ -725,6 +784,34 @@ export default function AccountPage({
 
 </>
           )}
+          {tab === "tasks" && (
+<>
+        {/* ---------- Tasks & Deadlines box ---------- */}
+        <section className={BOX} aria-labelledby="tasks-h">
+          <h2 id="tasks-h" className="br-display text-[clamp(24px,3vw,32px)] font-bold">Tasks &amp; deadlines</h2>
+          <p className="mt-1.5 mb-5 text-[13.5px] text-[color:var(--br-ink)]/60">Create tasks tied to any brief, configure deadlines in your timezone, and track automated reminder emails.</p>
+
+          <TaskManager
+            user={user}
+            authSource={authSource}
+            tasks={tasks}
+            preferences={reminderPrefs}
+            remindersByTask={remindersByTask}
+            projects={items.map((i) => ({ id: i.id, title: i.title }))}
+            loading={tasksLoading}
+            error={tasksError}
+            onTasksChange={setTasks}
+            onRemindersChange={setRemindersByTask}
+            onOpenProject={(pid) => {
+              const hit = items.find((i) => i.id === pid);
+              if (hit) void openBrief(hit);
+            }}
+            onOpenSettings={() => setTab("settings")}
+            notify={say}
+          />
+        </section>
+</>
+          )}
           {tab === "trash" && (
 <>
         {/* ---------- Recently deleted box ---------- */}
@@ -792,28 +879,102 @@ export default function AccountPage({
         {/* ---------- Notifications box ---------- */}
         <section className={BOX} aria-labelledby="notif-h">
           <h2 id="notif-h" className="br-display text-[clamp(24px,3vw,32px)] font-bold">Notifications</h2>
-          <p className="mt-1.5 text-[13.5px] text-[color:var(--br-ink)]/60">Briefs with a flagged deadline that is due within a day, or went overdue in the last day. Completed briefs are left out.</p>
+          <p className="mt-1.5 text-[13.5px] text-[color:var(--br-ink)]/60">Overdue or upcoming tasks and briefs due within a day. Completed items are left out.</p>
 
-          {notices.length === 0 ? (
+          {notices.length === 0 && urgentTasks.length === 0 ? (
             <p className="mt-5 text-[15px] text-[color:var(--br-ink)]/55">Nothing needs attention right now.</p>
           ) : (
-            <ul className="mt-4">
-              <AnimatePresence initial={false}>
-                {notices.map((n) => (
-                  <motion.li
-                    key={n.id}
-                    layout
-                    initial={{ opacity: 0, y: 6 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, height: 0 }}
-                    transition={{ duration: DUR.fast, ease: EASE_SMOOTH }}
-                    className="border-t border-[color:var(--br-line)] py-5"
-                  >
-                    <NoticeCard n={n} onOpen={() => openBrief(n.item)} onDone={() => void handleToggleDone(n.id, "Marked as complete")} />
-                  </motion.li>
-                ))}
-              </AnimatePresence>
-            </ul>
+            <div className="mt-4 space-y-6">
+              {urgentTasks.length > 0 && (
+                <div>
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <p className="text-[12px] font-bold tracking-[0.12em] text-[color:var(--br-ink)]/55">TASK DEADLINES</p>
+                    <button type="button" onClick={() => setTab("tasks")} className="text-[13px] font-semibold text-[color:var(--br-orange)] underline underline-offset-4">
+                      Manage tasks
+                    </button>
+                  </div>
+                  <ul>
+                    <AnimatePresence initial={false}>
+                      {urgentTasks.map((t) => {
+                        const urgency = classifyTaskDeadline(t);
+                        const tz = t.timezone || reminderPrefs.timezone;
+                        const brief = items.find((i) => i.id === t.projectId);
+                        return (
+                          <motion.li
+                            key={`task-notice-${t.id}`}
+                            layout
+                            initial={{ opacity: 0, y: 6 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={{ opacity: 0, height: 0 }}
+                            transition={{ duration: DUR.fast, ease: EASE_SMOOTH }}
+                            className="border-t border-[color:var(--br-line)] py-4"
+                          >
+                            <div className="flex items-start justify-between gap-3">
+                              <p className="min-w-0 text-[16px] font-bold">{t.title}</p>
+                              <span className={`shrink-0 rounded-full px-3 py-0.5 text-[12.5px] font-bold ${urgency === "overdue" ? BADGE.overdue.cls : BADGE.urgent.cls}`}>
+                                {urgency === "overdue" ? "Overdue" : "Due soon"}
+                              </span>
+                            </div>
+                            <p className="mt-1 text-[14px] text-[color:var(--br-ink)]/70">
+                              Due {formatDeadlineInZone(t.deadlineAt, tz)} ({tz})
+                              {brief ? ` · ${brief.title}` : ""}
+                            </p>
+                            <div className="mt-2.5 flex flex-wrap items-center gap-x-6 gap-y-2">
+                              {brief && (
+                                <button type="button" onClick={() => openBrief(brief)} className="text-[14.5px] font-semibold text-[color:var(--br-orange)] underline decoration-transparent decoration-2 underline-offset-[5px] hover:decoration-[color:var(--br-orange)]">
+                                  Open in workspace
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const res = await toggleTaskComplete(user, authSource, t.id, true);
+                                  if (!res.ok) { say(res.error); return; }
+                                  setTasks((prev) => prev.map((x) => (x.id === t.id ? res.data.task : x)));
+                                  if (res.data.reminder) {
+                                    const rem = res.data.reminder;
+                                    setRemindersByTask((prev) => ({ ...prev, [rem.taskId]: rem }));
+                                  }
+                                  say("Task marked as complete");
+                                }}
+                                className="text-[14.5px] font-semibold text-[color:var(--br-violet-deep)] underline decoration-transparent decoration-2 underline-offset-[5px] hover:decoration-[color:var(--br-violet-deep)]"
+                              >
+                                Mark as complete
+                              </button>
+                            </div>
+                          </motion.li>
+                        );
+                      })}
+                    </AnimatePresence>
+                  </ul>
+                </div>
+              )}
+
+              {notices.length > 0 && (
+                <div>
+                  {urgentTasks.length > 0 && (
+                    <p className="mb-2 text-[12px] font-bold tracking-[0.12em] text-[color:var(--br-ink)]/55">BRIEF DEADLINES</p>
+                  )}
+                  <ul>
+                    <AnimatePresence initial={false}>
+                      {notices.map((n) => (
+                        <motion.li
+                          key={n.id}
+                          layout
+                          initial={{ opacity: 0, y: 6 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0, height: 0 }}
+                          transition={{ duration: DUR.fast, ease: EASE_SMOOTH }}
+                          className="border-t border-[color:var(--br-line)] py-5"
+                        >
+                          <NoticeCard n={n} onOpen={() => openBrief(n.item)} onDone={() => void handleToggleDone(n.id, "Marked as complete")} />
+                        </motion.li>
+                      ))}
+                    </AnimatePresence>
+                  </ul>
+                </div>
+              )}
+            </div>
           )}
         </section>
 </>
@@ -821,7 +982,18 @@ export default function AccountPage({
           {tab === "settings" && (
 <>
         {/* ---------- Settings box ---------- */}
-        <AccountSettings user={user} authSource={authSource} onUserChanged={onUserChanged} onAccountDeleted={onSignOut} notify={say} />
+        <AccountSettings
+          user={user}
+          authSource={authSource}
+          reminderPrefs={reminderPrefs}
+          onReminderPrefsChange={(nextPrefs, updatedReminders) => {
+            setReminderPrefs(nextPrefs);
+            if (updatedReminders) setRemindersByTask(updatedReminders);
+          }}
+          onUserChanged={onUserChanged}
+          onAccountDeleted={onSignOut}
+          notify={say}
+        />
 </>
           )}
         </motion.div>
