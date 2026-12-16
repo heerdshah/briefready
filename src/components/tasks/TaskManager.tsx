@@ -50,6 +50,10 @@ function reminderSummary(
     if (reminder?.status === "sent" && reminder.sentAt) {
       return `Reminder sent ${formatDeadlineInZone(reminder.sentAt, reminder.timezone)}`;
     }
+    if (reminder?.status === "skipped") return "Deadline passed · email skipped (account email unavailable)";
+    if (reminder?.status === "failed") return "Deadline passed · email delivery failed";
+    if (reminder?.status === "processing") return "Deadline passed · sending email reminder...";
+    if (reminder?.status === "scheduled") return "Deadline passed · email reminder still scheduled";
     return "Deadline passed";
   }
   if (!isCloud) {
