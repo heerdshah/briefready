@@ -2,6 +2,13 @@ import { AnimatePresence, motion } from "framer-motion";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { briefMarkdown } from "../engine/compose";
 import { copyText, downloadPdf } from "../lib/exportBrief";
+import {
+  clearBriefReminderState,
+  hasReminderSyncEndpoint,
+  noteLoadedBriefDeadlines,
+  resetBriefReminderSyncState,
+  syncBriefReminderCloud,
+} from "../lib/briefReminders";
 import { DUR, EASE_SMOOTH } from "../lib/motion";
 import type { AuthSource, SignOutResult } from "../lib/auth";
 import {
@@ -23,10 +30,12 @@ import {
 import AccountSettings from "./account/AccountSettings";
 import {
   BOX, FIELD, IconClose, IconCopy, IconExport, IconPencil, IconRestore, IconSearch, IconStar, IconTrash, IconButton, IconBell, IconGear, IconHistory, IconSignOut, ConfirmDialog, PILL, PILL_SOLID, Toaster, type Toast,
+  BOX, FIELD, IconClose, IconCopy, IconExport, IconPencil, IconRestore, IconSearch, IconStar, IconTrash, IconButton, IconBell, IconGear, IconHistory, IconSignOut, IconWrapped, ConfirmDialog, PILL, PILL_SOLID, Toaster, type Toast,
 } from "./account/bits";
 import type { Notice } from "../lib/deadlines";
 import { useDeadlineAlerts } from "../lib/useDeadlineAlerts";
 import DeadlineToasts from "./DeadlineToasts";
+import WrappedExperience from "./wrapped/WrappedExperience";
 import Footer from "./Footer";
 import Navbar, { NavPills } from "./Navbar";
 
@@ -152,6 +161,8 @@ export default function AccountPage({
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [dateOpen, setDateOpen] = useState(false);
   const [menu, setMenu] = useState<string | null>(null);         // which brief's export menu is open
+  const [wrappedOpen, setWrappedOpen] = useState(false);
+  const [wrappedOpenCount, setWrappedOpenCount] = useState(0);
   const [toast, setToast] = useState<Toast | null>(null);
   const timer = useRef<number | undefined>(undefined);
 
@@ -161,6 +172,9 @@ export default function AccountPage({
     timer.current = window.setTimeout(() => setToast(null), action ? 7000 : 3500);
   }, []);
   useEffect(() => () => window.clearTimeout(timer.current), []);
+  useEffect(() => () => {
+    resetBriefReminderSyncState();
+  }, [user, isCloud]);
 
   useEffect(() => {
     if (!isCloud) {
@@ -183,6 +197,7 @@ export default function AccountPage({
       }
       setItems(res.data.history);
       setTrash(res.data.trash);
+      noteLoadedBriefDeadlines(res.data.history);
       if (res.data.migrationError) say(res.data.migrationError);
     });
     return () => {
@@ -255,22 +270,47 @@ export default function AccountPage({
     onWorkspace();
   };
 
+  const itemsRef = useRef<HistoryItem[]>(items);
+  itemsRef.current = items;
+  const doneSeqRef = useRef<Record<string, number>>({});
+
   const handleToggleDone = async (id: string, doneMessage?: string) => {
     if (!isCloud) {
       toggleDone(user, id);
       if (doneMessage) say(doneMessage);
       return;
     }
-    const target = items.find((i) => i.id === id);
+    const target = itemsRef.current.find((i) => i.id === id);
     if (!target) return;
-    setItems((prev) => prev.map((i) => (i.id === id ? { ...i, done: !target.done } : i)));
-    const res = await toggleDoneCloud(id, !target.done);
+    const nextDone = !target.done;
+    const seq = (doneSeqRef.current[id] ?? 0) + 1;
+    doneSeqRef.current[id] = seq;
+
+    const optimistic: HistoryItem = {
+      ...target,
+      done: nextDone,
+      completedAt: nextDone ? new Date().toISOString() : null,
+    };
+    const nextItems = itemsRef.current.map((i) => (i.id === id ? optimistic : i));
+    itemsRef.current = nextItems;
+    setItems(nextItems);
+
+    const res = await toggleDoneCloud(id, nextDone);
     if (!res.ok) {
-      setItems((prev) => prev.map((i) => (i.id === id ? target : i)));
+      if (doneSeqRef.current[id] === seq) {
+        setItems((prev) => prev.map((i) => (i.id === id ? target : i)));
+      }
       say(res.error);
       return;
     }
-    setItems((prev) => prev.map((i) => (i.id === id ? res.data : i)));
+    if (doneSeqRef.current[id] === seq) {
+      setItems((prev) => prev.map((i) => (i.id === id ? res.data : i)));
+    }
+    if (nextDone) {
+      clearBriefReminderState(id);
+    } else if (hasReminderSyncEndpoint()) {
+      void syncBriefReminderCloud(res.data, { force: true });
+    }
     if (doneMessage) say(doneMessage);
   };
 
@@ -306,6 +346,9 @@ export default function AccountPage({
     }
     setTrash((prev) => prev.filter((i) => i.id !== id));
     setItems((prev) => [res.data, ...prev.filter((i) => i.id !== id)]);
+    if (!res.data.done && hasReminderSyncEndpoint()) {
+      void syncBriefReminderCloud(res.data, { force: true });
+    }
     say("Brief restored to History");
   };
 
@@ -335,6 +378,7 @@ export default function AccountPage({
       say(res.error);
       return;
     }
+    clearBriefReminderState(it.id);
     setItems((prev) => prev.filter((i) => i.id !== it.id));
     setTrash((prev) => [res.data, ...prev.filter((i) => i.id !== it.id)]);
     say("Moved to Recently deleted", { label: "Undo", run: () => void handleRestore(it.id) });
@@ -351,6 +395,9 @@ export default function AccountPage({
       return;
     }
     setItems((prev) => [res.data, ...prev]);
+    if (!res.data.done && hasReminderSyncEndpoint()) {
+      void syncBriefReminderCloud(res.data);
+    }
     say("Copy created. It is in your history.");
   };
   const commitRename = async () => {
@@ -399,13 +446,52 @@ export default function AccountPage({
     </button>
   );
 
+  const openWrapped = () => {
+    setWrappedOpenCount((n) => n + 1);
+    setWrappedOpen(true);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+  const exitWrapped = () => setWrappedOpen(false);
+
   return (
     <div className="br-canvas flex min-h-screen flex-col">
       <Navbar onHome={onHome}>
         <NavPills user={user} current="user" onBrief={onWorkspace} onUser={() => window.scrollTo({ top: 0, behavior: "smooth" })} alertCount={notices.length} onBell={() => { setTab("notifications"); window.scrollTo({ top: 0, behavior: "smooth" }); }} />
+        <NavPills
+          user={user}
+          current="user"
+          onBrief={onWorkspace}
+          onUser={() => {
+            setWrappedOpen(false);
+            window.scrollTo({ top: 0, behavior: "smooth" });
+          }}
+          alertCount={notices.length}
+          onBell={() => {
+            setWrappedOpen(false);
+            setTab("notifications");
+            window.scrollTo({ top: 0, behavior: "smooth" });
+          }}
+        />
       </Navbar>
 
-      <main className="mx-auto w-full max-w-[1360px] flex-1 px-5 pb-20 pt-8 sm:px-8 sm:pt-10 lg:grid lg:grid-cols-[240px_minmax(0,1fr)] lg:items-start lg:gap-8">
+      <AnimatePresence mode="wait">
+        {wrappedOpen ? (
+          <WrappedExperience
+            key={`wrapped-${wrappedOpenCount}`}
+            user={user}
+            briefs={items}
+            loading={cloudLoading}
+            onExit={exitWrapped}
+          />
+        ) : (
+      <motion.main
+        key="account-main"
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+        transition={{ duration: DUR.quick, ease: EASE_SMOOTH }}
+        className="mx-auto w-full max-w-[1360px] flex-1 px-5 pb-20 pt-8 sm:px-8 sm:pt-10 lg:grid lg:grid-cols-[240px_minmax(0,1fr)] lg:items-start lg:gap-8"
+      >
         {/* ---------- Left side: profile box and the account sections ---------- */}
         <aside className="lg:sticky lg:top-[84px]" aria-label="Account sections">
           <div className="flex items-center gap-3.5 rounded-3xl border border-[color:var(--br-line)] bg-[color:var(--br-surface)] p-3 sm:p-4">
@@ -440,6 +526,18 @@ export default function AccountPage({
                 )}
               </button>
             ))}
+            <div className="col-span-2 pt-1 sm:col-span-5 lg:col-auto lg:pt-1">
+              <button
+                type="button"
+                onClick={openWrapped}
+                className="br-wrapped-btn w-full"
+              >
+                <span className="flex items-center justify-center gap-2.5 px-4 py-2.5 text-[14px] font-semibold text-white lg:justify-start lg:gap-3 lg:text-[14.5px]">
+                  <IconWrapped />
+                  <span className="whitespace-nowrap">Wrapped</span>
+                </span>
+              </button>
+            </div>
             <div className="mx-3 my-1 hidden border-t border-[color:var(--br-line)] lg:block" />
             <button type="button" onClick={() => setConfirm("signout")} className="hidden shrink-0 items-center gap-3 rounded-2xl px-4 py-2.5 text-left text-[14.5px] font-semibold text-[color:var(--br-amber)] transition-colors hover:bg-[rgba(185,116,27,0.1)] lg:flex">
               <IconSignOut />
@@ -846,6 +944,8 @@ export default function AccountPage({
         <AccountSettings
           user={user}
           authSource={authSource}
+          briefs={items}
+          briefsLoading={cloudLoading}
           onUserChanged={onUserChanged}
           onAccountDeleted={onAccountDeleted}
           notify={say}
@@ -853,7 +953,9 @@ export default function AccountPage({
 </>
           )}
         </motion.div>
-      </main>
+      </motion.main>
+        )}
+      </AnimatePresence>
 
       <ConfirmDialog
         open={confirm === "empty"}
@@ -891,7 +993,7 @@ export default function AccountPage({
       />
       <DeadlineToasts toasts={toasts} onDismiss={dismiss} onView={() => { setTab("notifications"); window.scrollTo({ top: 0, behavior: "smooth" }); }} />
       <Toaster toast={toast} onClose={() => setToast(null)} />
-      <Footer />
+      {!wrappedOpen && <Footer />}
     </div>
   );
 }

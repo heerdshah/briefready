@@ -155,25 +155,29 @@ $$;
 -- SECTION 6: POST-DEPLOYMENT VERIFICATION QUERIES (READ-ONLY — NO PII)
 -- ============================================================================
 
--- 6A. Verify index existence, uniqueness, validity, and readiness
+-- 6A. Verify index existence, non-uniqueness, validity, readiness, and exact definition
+with expected as (
+  select 'public'::text as schema_name, 'briefs_trash_deleted_at_idx'::text as index_name
+)
 select
-  c.relname as index_name,
+  e.index_name,
+  i.indisunique,
   i.indisvalid,
   i.indisready,
   pg_get_indexdef(i.indexrelid) as index_def,
   case
-    when c.relname = 'briefs_trash_deleted_at_idx'
-     and i.indisvalid
-     and i.indisready
+    when c.oid is null or i.indexrelid is null then 'FAIL (missing)'
+    when i.indisunique then 'FAIL (unexpectedly unique)'
+    when not i.indisvalid or not i.indisready then 'FAIL (invalid/not ready)'
+    when c.relname = e.index_name
      and pg_get_indexdef(i.indexrelid) ~ '^CREATE INDEX briefs_trash_deleted_at_idx ON (public\.)?briefs USING btree \(deleted_at\) WHERE \(deleted_at IS NOT NULL\)$'
     then 'PASS'
-    else 'FAIL'
+    else 'FAIL (unexpected definition)'
   end as status
-from pg_class c
-join pg_namespace n on n.oid = c.relnamespace
-join pg_index i on i.indexrelid = c.oid
-where n.nspname = 'public'
-  and c.relname = 'briefs_trash_deleted_at_idx';
+from expected e
+left join pg_namespace n on n.nspname = e.schema_name
+left join pg_class c on c.relnamespace = n.oid and c.relname = e.index_name
+left join pg_index i on i.indexrelid = c.oid;
 
 -- 6B. Verify functions exist, search_path is pinned, and client roles have ZERO EXECUTE grants
 with expected(signature, want_secdef) as (
@@ -205,29 +209,59 @@ from expected e
 left join pg_proc p
   join pg_namespace n on n.oid = p.pronamespace and n.nspname = 'public'
   on format('%s(%s)', p.proname, pg_get_function_identity_arguments(p.oid)) = e.signature
-left join lateral aclexplode(p.proacl) a on true
+left join lateral aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a on true
 left join pg_roles r on r.oid = a.grantee
 group by e.signature, e.want_secdef, p.oid, p.prosecdef, p.proconfig
 order by e.signature;
 
--- 6C. Verify restore-expiry guard trigger on public.briefs
+-- 6C. Verify restore-expiry guard trigger on public.briefs (BEFORE UPDATE OF deleted_at FOR EACH ROW)
+with expected as (
+  select
+    'public'::text as schema_name,
+    'briefs'::text as table_name,
+    'trg_briefs_prevent_expired_restore'::text as trigger_name,
+    'public.prevent_expired_brief_restore()'::text as expected_function_sig,
+    19::smallint as expected_tgtype
+)
 select
-  t.tgname as trigger_name,
+  e.table_name,
+  e.trigger_name,
+  pn.nspname || '.' || p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' as actual_function_sig,
+  t.tgtype as actual_tgtype,
   t.tgenabled,
-  pg_get_triggerdef(t.oid) as trigger_def,
+  case t.tgenabled
+    when 'O' then 'O = enabled for normal operations'
+    when 'A' then 'A = enabled always'
+    when 'R' then 'R = replica only'
+    when 'D' then 'D = disabled'
+    else coalesce(t.tgenabled::text, 'MISSING')
+  end as trigger_mode,
+  pg_get_triggerdef(t.oid, true) as trigger_def,
   case
-    when t.tgname = 'trg_briefs_prevent_expired_restore'
-     and t.tgenabled in ('O', 'A')
-    then 'PASS'
-    else 'FAIL'
+    when c.oid is null then 'FAIL (missing table)'
+    when t.oid is null then 'FAIL (missing trigger)'
+    when pn.nspname || '.' || p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' is distinct from e.expected_function_sig
+      then 'FAIL (wrong function)'
+    when t.tgtype is distinct from e.expected_tgtype then 'FAIL (wrong event/timing/level)'
+    when pg_get_triggerdef(t.oid, true) !~* '^CREATE TRIGGER trg_briefs_prevent_expired_restore BEFORE UPDATE OF deleted_at ON (public\.)?briefs FOR EACH ROW EXECUTE (FUNCTION|PROCEDURE) (public\.)?prevent_expired_brief_restore\(\)$'
+      then 'FAIL (wrong column update or trigger definition)'
+    when t.tgenabled not in ('O', 'A') then 'FAIL (not enabled for normal operations)'
+    else 'PASS'
   end as status
-from pg_trigger t
-join pg_class c on c.oid = t.tgrelid
-join pg_namespace n on n.oid = c.relnamespace
-where n.nspname = 'public'
-  and c.relname = 'briefs'
-  and not t.tgisinternal
-  and t.tgname = 'trg_briefs_prevent_expired_restore';
+from expected e
+left join pg_namespace n
+  on n.nspname = e.schema_name
+left join pg_class c
+  on c.relnamespace = n.oid
+ and c.relname = e.table_name
+left join pg_trigger t
+  on t.tgrelid = c.oid
+ and not t.tgisinternal
+ and t.tgname = e.trigger_name
+left join pg_proc p
+  on p.oid = t.tgfoid
+left join pg_namespace pn
+  on pn.oid = p.pronamespace;
 
 -- 6D. Verify scheduled pg_cron job exists uniquely (expected count = 1)
 select

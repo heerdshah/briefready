@@ -14,6 +14,13 @@ import {
   setCurrentBriefCloud,
 } from "../../lib/cloudStorage";
 import { loadCurrent, newId, saveCurrent, titleOf, upsertHistory } from "../../lib/storage";
+import {
+  hasReminderSyncEndpoint,
+  noteLoadedBriefDeadlines,
+  resetBriefReminderSyncState,
+  syncBriefReminderCloud,
+} from "../../lib/briefReminders";
+import { loadCurrent, newId, saveCurrent, titleOf, upsertHistory, type HistoryItem } from "../../lib/storage";
 import { DUR, EASE_SMOOTH, modalBackdropVariants, modalSurfaceVariants, tabContentVariants } from "../../lib/motion";
 import { AnimatedScore, SubtleNumber } from "./AnimatedNumber";
 import BriefPane from "./BriefPane";
@@ -159,8 +166,10 @@ export default function Workspace({
   const started = useRef(false);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hydratedSessionRef = useRef<Session | null>(null);
+  const latestSessionRef = useRef<Session | null>(session);
+  latestSessionRef.current = session;
   const msgTimesRef = useRef<Record<string, number>>({});
-  const briefMetaRef = useRef<{ title?: string; renamed: boolean }>({ renamed: false });
+  const briefMetaRef = useRef<{ title?: string; renamed: boolean; createdAt?: number; done?: boolean }>({ renamed: false });
   const hydrationGenRef = useRef(0);
   const draft = useDraft(session);
   const alerts = useDeadlineAlerts({ user, authSource, current: { id: activeBriefId, session } });
@@ -175,6 +184,7 @@ export default function Workspace({
 
   // Load active cloud brief on mount for authenticated Supabase users.
   useEffect(() => {
+    resetBriefReminderSyncState();
     if (!isCloud || seed) {
       setHydrating(false);
       return;
@@ -194,7 +204,13 @@ export default function Workspace({
       briefId.current = res.data.id;
       setActiveBriefId(res.data.id);
       msgTimesRef.current = { ...(res.data.times ?? {}) };
-      briefMetaRef.current = { title: res.data.title, renamed: !!res.data.renamed };
+      briefMetaRef.current = {
+        title: res.data.title,
+        renamed: !!res.data.renamed,
+        createdAt: res.data.createdAt,
+        done: res.data.done,
+      };
+      noteLoadedBriefDeadlines([res.data]);
       hydratedSessionRef.current = res.data.session;
       setSession(res.data.session);
     });
@@ -217,14 +233,32 @@ export default function Workspace({
     if (hydratedSessionRef.current === session) return;
     hydratedSessionRef.current = null;
     if (!session.messages.length) return;
-    if (!briefId.current) briefId.current = createCloudBriefId();
+    if (!briefId.current) {
+      briefId.current = createCloudBriefId();
+      if (briefMetaRef.current.createdAt === undefined) {
+        briefMetaRef.current.createdAt = Date.now();
+      }
+    }
     const id = briefId.current;
     setActiveBriefId(id);
-    const nextTimes = alignMessageTimes(msgTimesRef.current, session.messages, Date.now());
+    const createdAt = briefMetaRef.current.createdAt ?? Date.now();
+    briefMetaRef.current.createdAt = createdAt;
+    const now = Date.now();
+    const nextTimes = alignMessageTimes(msgTimesRef.current, session.messages, now);
     msgTimesRef.current = nextTimes;
     const title = briefMetaRef.current.renamed && briefMetaRef.current.title
       ? briefMetaRef.current.title
       : titleOf(session);
+    const savedSnapshot: HistoryItem = {
+      id,
+      title,
+      createdAt,
+      updatedAt: now,
+      done: !!briefMetaRef.current.done,
+      renamed: briefMetaRef.current.renamed,
+      session,
+      times: nextTimes,
+    };
     void saveBriefCloud(user, id, session, {
       title,
       renamed: briefMetaRef.current.renamed,
@@ -234,6 +268,9 @@ export default function Workspace({
         showToast("Could not save to cloud", res.error, "amber");
       } else {
         setCloudError(null);
+        if (!savedSnapshot.done && latestSessionRef.current === session && hasReminderSyncEndpoint()) {
+          void syncBriefReminderCloud(savedSnapshot);
+        }
       }
     });
   }, [isCloud, session, showToast, user]);
@@ -273,7 +310,7 @@ export default function Workspace({
     briefId.current = null; // a new message is a new brief in the history
     setActiveBriefId(null);
     msgTimesRef.current = {};
-    briefMetaRef.current = { renamed: false };
+    briefMetaRef.current = { renamed: false, createdAt: Date.now(), done: false };
     hydratedSessionRef.current = null;
     setSession(next);
     setStep(null);

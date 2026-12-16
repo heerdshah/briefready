@@ -7,6 +7,8 @@ export interface HistoryItem {
   createdAt: number;
   updatedAt: number;
   done: boolean;
+  /** ISO timestamp recorded when marked completed in History; null when undone or unrecorded. */
+  completedAt?: string | null;
   session: Session;
   /** When each message (client message or follow-up) was saved. */
   times?: Record<string, number>;
@@ -70,20 +72,29 @@ export function upsertHistory(user: string, id: string, session: Session, at: nu
     for (const m of session.messages) {
       if (times[m.id] === undefined) times[m.id] = it.session.messages.some((x) => x.id === m.id) ? it.createdAt : at;
     }
-    items[i] = { ...it, title: it.renamed ? it.title : titleOf(session), session, times, updatedAt: at };
+    items[i] = {
+      ...it,
+      completedAt: it.done ? (it.completedAt ?? null) : null,
+      title: it.renamed ? it.title : titleOf(session),
+      session,
+      times,
+      updatedAt: at,
+    };
   } else {
     const times: Record<string, number> = {};
     session.messages.forEach((m) => { times[m.id] = at; });
-    items.push({ id, title: titleOf(session), createdAt: at, updatedAt: at, done: false, session, times });
+    items.push({ id, title: titleOf(session), createdAt: at, updatedAt: at, done: false, completedAt: null, session, times });
   }
   write(user, items);
 }
 
-export function toggleDone(user: string, id: string) {
+export function toggleDone(user: string, id: string, now: number = Date.now()) {
   const items = read(user);
   const it = items.find((x) => x.id === id);
   if (!it) return;
-  it.done = !it.done;
+  const nextDone = !it.done;
+  it.done = nextDone;
+  it.completedAt = nextDone ? new Date(now).toISOString() : null;
   write(user, items);
 }
 
@@ -160,6 +171,7 @@ export function duplicateHistory(user: string, id: string): string | null {
     createdAt: now,
     updatedAt: now,
     done: false,
+    completedAt: null,
     starred: false,
     times,
   });

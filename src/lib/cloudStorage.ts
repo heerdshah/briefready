@@ -1,5 +1,14 @@
 import type { Msg, Session } from "../engine/types";
 import {
+  briefRowToHistoryItem,
+  filterMessageTimes,
+  persistBriefDoneCloud,
+  toMigratedBriefRow,
+  type BriefRow,
+  type BriefsUpdateClient,
+  type MigratedBriefRow,
+} from "./briefCompletion";
+import {
   listHistory,
   listTrash,
   loadCurrent,
@@ -80,21 +89,6 @@ function safeTitle(raw: string): string {
   return raw.trim().slice(0, 120) || "Untitled brief";
 }
 
-function filterMessageTimes(
-  times: Record<string, number> | null | undefined,
-  messages: Msg[],
-): Record<string, number> {
-  if (!times || typeof times !== "object" || !messages.length) return {};
-  const validIds = new Set(messages.map((m) => m.id));
-  const out: Record<string, number> = {};
-  for (const [msgId, ts] of Object.entries(times)) {
-    if (validIds.has(msgId) && typeof ts === "number" && Number.isFinite(ts)) {
-      out[msgId] = ts;
-    }
-  }
-  return out;
-}
-
 export function alignMessageTimes(
   prevTimes: Record<string, number>,
   messages: Msg[],
@@ -109,19 +103,7 @@ export function alignMessageTimes(
 }
 
 function rowToHistoryItem(row: BriefRow): HistoryItem {
-  const messages = Array.isArray(row.session?.messages) ? row.session.messages : [];
-  const times = filterMessageTimes(row.message_times, messages);
-  return {
-    id: row.id,
-    title: row.title,
-    createdAt: Date.parse(row.created_at),
-    updatedAt: Date.parse(row.updated_at),
-    done: row.done,
-    starred: row.starred,
-    renamed: row.renamed,
-    session: row.session,
-    times: Object.keys(times).length ? times : undefined,
-  };
+  return briefRowToHistoryItem(row);
 }
 
 function rowToTrashItem(row: BriefRow): TrashItem {
@@ -220,19 +202,7 @@ export async function migrateLocalBriefsToSupabase(username: string): Promise<Cl
 
     type Candidate = {
       fromHistory: boolean;
-      row: {
-        user_id: string;
-        local_id: string;
-        title: string;
-        done: boolean;
-        starred: boolean;
-        renamed: boolean;
-        session: Session;
-        message_times: Record<string, number>;
-        created_at: string;
-        updated_at: string;
-        deleted_at: string | null;
-      };
+      row: MigratedBriefRow;
     };
 
     const candidates = new Map<string, Candidate>();
@@ -241,19 +211,7 @@ export async function migrateLocalBriefsToSupabase(username: string): Promise<Cl
     for (const t of localTrash) {
       candidates.set(t.id, {
         fromHistory: false,
-        row: {
-          user_id: uid,
-          local_id: t.id,
-          title: safeTitle(t.title),
-          done: !!t.done,
-          starred: !!t.starred,
-          renamed: !!t.renamed,
-          session: t.session,
-          message_times: filterMessageTimes(t.times, t.session.messages),
-          created_at: new Date(t.createdAt).toISOString(),
-          updated_at: new Date(t.updatedAt).toISOString(),
-          deleted_at: new Date(t.deletedAt).toISOString(),
-        },
+        row: toMigratedBriefRow(uid, t, safeTitle(t.title), t.deletedAt),
       });
     }
 
@@ -262,19 +220,7 @@ export async function migrateLocalBriefsToSupabase(username: string): Promise<Cl
       if (!Array.isArray(h.session?.messages) || h.session.messages.length === 0) continue;
       candidates.set(h.id, {
         fromHistory: true,
-        row: {
-          user_id: uid,
-          local_id: h.id,
-          title: safeTitle(h.title),
-          done: !!h.done,
-          starred: !!h.starred,
-          renamed: !!h.renamed,
-          session: h.session,
-          message_times: filterMessageTimes(h.times, h.session.messages),
-          created_at: new Date(h.createdAt).toISOString(),
-          updated_at: new Date(h.updatedAt).toISOString(),
-          deleted_at: null,
-        },
+        row: toMigratedBriefRow(uid, h, safeTitle(h.title), null),
       });
     }
 
@@ -300,6 +246,7 @@ export async function migrateLocalBriefsToSupabase(username: string): Promise<Cl
             local_id: localCurrent.id,
             title: safeTitle(titleOf(localCurrent.session)),
             done: false,
+            completed_at: null,
             starred: false,
             renamed: false,
             session: localCurrent.session,
@@ -495,6 +442,7 @@ export async function saveBriefCloud(
         user_id: uid,
         title,
         done: false,
+        completed_at: null,
         starred: false,
         renamed: meta.renamed,
         session,
@@ -565,16 +513,9 @@ export async function toggleDoneCloud(id: string, done: boolean): Promise<CloudR
     if (!authRes.ok) return authRes;
     const uid = authRes.data;
 
-    const { data, error } = await supabase
-      .from("briefs")
-      .update({ done })
-      .eq("id", id)
-      .eq("user_id", uid)
-      .is("deleted_at", null)
-      .select("*")
-      .single();
-    if (error) return { ok: false, error: readableCloudError(error.message) };
-    return { ok: true, data: rowToHistoryItem(data as BriefRow) };
+    const res = await persistBriefDoneCloud(supabase as unknown as BriefsUpdateClient, uid, id, done);
+    if (!res.ok) return { ok: false, error: readableCloudError(res.errorMessage) };
+    return res;
   });
 }
 
@@ -636,6 +577,7 @@ export async function duplicateBriefCloud(source: HistoryItem): Promise<CloudRes
         user_id: uid,
         title: safeTitle(`Copy of ${source.title.slice(0, 112)}`),
         done: false,
+        completed_at: null,
         starred: false,
         renamed: true,
         session: source.session,
