@@ -13,7 +13,7 @@ import { reconcileStaged, type ReconcileStage } from "../engine/reconcile";
 import { redact } from "../engine/redact";
 import type { Masked, ReplyReport, Session } from "../engine/types";
 
-const API: string | undefined = (import.meta as unknown as { env?: { VITE_API_URL?: string } }).env?.VITE_API_URL;
+const API: string | undefined = import.meta.env.VITE_API_URL;
 export const aiEnabled = Boolean(API);
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
