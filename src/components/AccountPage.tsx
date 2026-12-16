@@ -22,11 +22,12 @@ import {
 } from "../lib/storage";
 import AccountSettings from "./account/AccountSettings";
 import {
-  BOX, FIELD, IconClose, IconCopy, IconExport, IconPencil, IconRestore, IconSearch, IconStar, IconTrash, IconButton, IconBell, IconGear, IconHistory, IconSignOut, ConfirmDialog, PILL, PILL_SOLID, Toaster, type Toast,
+  BOX, FIELD, IconClose, IconCopy, IconExport, IconPencil, IconRestore, IconSearch, IconStar, IconTrash, IconButton, IconBell, IconGear, IconHistory, IconSignOut, IconWrapped, ConfirmDialog, PILL, PILL_SOLID, Toaster, type Toast,
 } from "./account/bits";
 import type { Notice } from "../lib/deadlines";
 import { useDeadlineAlerts } from "../lib/useDeadlineAlerts";
 import DeadlineToasts from "./DeadlineToasts";
+import WrappedExperience from "./wrapped/WrappedExperience";
 import Footer from "./Footer";
 import Navbar, { NavPills } from "./Navbar";
 
@@ -152,6 +153,8 @@ export default function AccountPage({
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [dateOpen, setDateOpen] = useState(false);
   const [menu, setMenu] = useState<string | null>(null);         // which brief's export menu is open
+  const [wrappedOpen, setWrappedOpen] = useState(false);
+  const [wrappedOpenCount, setWrappedOpenCount] = useState(0);
   const [toast, setToast] = useState<Toast | null>(null);
   const timer = useRef<number | undefined>(undefined);
 
@@ -399,13 +402,50 @@ export default function AccountPage({
     </button>
   );
 
+  const openWrapped = () => {
+    setWrappedOpenCount((n) => n + 1);
+    setWrappedOpen(true);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+  const exitWrapped = () => setWrappedOpen(false);
+
   return (
     <div className="br-canvas flex min-h-screen flex-col">
       <Navbar onHome={onHome}>
-        <NavPills user={user} current="user" onBrief={onWorkspace} onUser={() => window.scrollTo({ top: 0, behavior: "smooth" })} alertCount={notices.length} onBell={() => { setTab("notifications"); window.scrollTo({ top: 0, behavior: "smooth" }); }} />
+        <NavPills
+          user={user}
+          current="user"
+          onBrief={onWorkspace}
+          onUser={() => {
+            setWrappedOpen(false);
+            window.scrollTo({ top: 0, behavior: "smooth" });
+          }}
+          alertCount={notices.length}
+          onBell={() => {
+            setWrappedOpen(false);
+            setTab("notifications");
+            window.scrollTo({ top: 0, behavior: "smooth" });
+          }}
+        />
       </Navbar>
 
-      <main className="mx-auto w-full max-w-[1360px] flex-1 px-5 pb-20 pt-8 sm:px-8 sm:pt-10 lg:grid lg:grid-cols-[240px_minmax(0,1fr)] lg:items-start lg:gap-8">
+      <AnimatePresence mode="wait">
+        {wrappedOpen ? (
+          <WrappedExperience
+            key={`wrapped-${wrappedOpenCount}`}
+            user={user}
+            briefs={items}
+            onExit={exitWrapped}
+          />
+        ) : (
+      <motion.main
+        key="account-main"
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+        transition={{ duration: DUR.quick, ease: EASE_SMOOTH }}
+        className="mx-auto w-full max-w-[1360px] flex-1 px-5 pb-20 pt-8 sm:px-8 sm:pt-10 lg:grid lg:grid-cols-[240px_minmax(0,1fr)] lg:items-start lg:gap-8"
+      >
         {/* ---------- Left side: profile box and the account sections ---------- */}
         <aside className="lg:sticky lg:top-[84px]" aria-label="Account sections">
           <div className="flex items-center gap-3.5 rounded-3xl border border-[color:var(--br-line)] bg-[color:var(--br-surface)] p-3 sm:p-4">
@@ -440,6 +480,18 @@ export default function AccountPage({
                 )}
               </button>
             ))}
+            <div className="col-span-2 pt-1 sm:col-span-5 lg:col-auto lg:pt-1">
+              <button
+                type="button"
+                onClick={openWrapped}
+                className="br-wrapped-btn w-full"
+              >
+                <span className="flex items-center justify-center gap-2.5 px-4 py-2.5 text-[14px] font-semibold text-white lg:justify-start lg:gap-3 lg:text-[14.5px]">
+                  <IconWrapped />
+                  <span className="whitespace-nowrap">Wrapped</span>
+                </span>
+              </button>
+            </div>
             <div className="mx-3 my-1 hidden border-t border-[color:var(--br-line)] lg:block" />
             <button type="button" onClick={() => setConfirm("signout")} className="hidden shrink-0 items-center gap-3 rounded-2xl px-4 py-2.5 text-left text-[14.5px] font-semibold text-[color:var(--br-amber)] transition-colors hover:bg-[rgba(185,116,27,0.1)] lg:flex">
               <IconSignOut />
@@ -853,7 +905,9 @@ export default function AccountPage({
 </>
           )}
         </motion.div>
-      </main>
+      </motion.main>
+        )}
+      </AnimatePresence>
 
       <ConfirmDialog
         open={confirm === "empty"}
