@@ -132,29 +132,31 @@ export default function WrappedExperience({
       animate={{ opacity: 1 }}
       exit={reduced ? { opacity: 0 } : { opacity: 0 }}
       transition={{ duration: reduced ? 0 : DUR.fast, ease: EASE_SMOOTH }}
-      className="br-wrapped-backdrop relative flex min-h-[calc(100vh-61px)] w-full flex-1 flex-col overflow-hidden"
+      className="br-wrapped-backdrop relative flex min-h-[calc(100vh-61px)] w-full flex-1 flex-col overflow-x-hidden"
     >
-      <div className="mx-auto flex w-full max-w-[920px] flex-1 flex-col px-5 pb-16 pt-6 sm:px-10 sm:pt-10">
-        {/* Top bar: Exit & subtle user context */}
-        <motion.div
-          {...reveal(0)}
-          className="flex flex-wrap items-center justify-between gap-3"
-        >
-          <button
-            type="button"
-            onClick={onExit}
-            className="inline-flex items-center gap-2 rounded-full border border-[color:var(--br-line)] bg-[color:var(--br-surface)]/80 px-4 py-2 text-[13.5px] font-semibold text-[color:var(--br-ink)] transition-colors duration-150 hover:border-[rgba(var(--br-ink-rgb),0.3)] hover:bg-[color:var(--br-surface)]"
+      <div className="mx-auto flex w-full max-w-[1060px] flex-1 flex-col px-5 pb-6 pt-4 sm:px-8 sm:pb-7 sm:pt-5 lg:px-10 lg:pb-8 lg:pt-6">
+        {/* Top bar on story pages (on selection screen, Exit & user/year flank the hero heading) */}
+        {stage !== "select" && (
+          <motion.div
+            {...reveal(0)}
+            className="mb-3 flex flex-wrap items-center justify-between gap-3"
           >
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-              <path d="M19 12H5M12 19l-7-7 7-7" />
-            </svg>
-            Exit Wrapped
-          </button>
+            <button
+              type="button"
+              onClick={onExit}
+              className="inline-flex items-center gap-2 rounded-full border border-[color:var(--br-line)] bg-[color:var(--br-surface)]/80 px-4 py-1.5 text-[13.5px] font-semibold text-[color:var(--br-ink)] transition-colors duration-150 hover:border-[rgba(var(--br-ink-rgb),0.3)] hover:bg-[color:var(--br-surface)]"
+            >
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                <path d="M19 12H5M12 19l-7-7 7-7" />
+              </svg>
+              Exit Wrapped
+            </button>
 
-          <p className="text-[12.5px] font-semibold tracking-[0.08em] text-[color:var(--br-ink)]/55">
-            {user} &middot; {currentYear}
-          </p>
-        </motion.div>
+            <p className="text-[12.5px] font-semibold tracking-[0.08em] text-[color:var(--br-ink)]/55">
+              {user} &middot; {currentYear}
+            </p>
+          </motion.div>
+        )}
 
         <AnimatePresence mode="wait">
           {stage === "select" ? (
@@ -164,36 +166,62 @@ export default function WrappedExperience({
               animate={{ opacity: 1, y: 0 }}
               exit={reduced ? { opacity: 0 } : { opacity: 0, y: -6 }}
               transition={{ duration: reduced ? 0 : DUR.fast, ease: EASE_SMOOTH }}
-              className="my-auto py-8 sm:py-12"
+              className="my-auto flex w-full flex-col py-2 lg:py-3"
             >
-              {/* Editorial opening */}
-              <div className="max-w-[660px]">
-                <motion.p
-                  {...reveal(0.04)}
-                  className="text-[12px] font-bold uppercase tracking-[0.18em] text-[color:var(--br-orange)]"
-                >
-                  BriefReady Wrapped
-                </motion.p>
-                <motion.h1
-                  {...reveal(0.1)}
-                  className="br-display mt-3 text-[clamp(36px,5.6vw,60px)] font-bold leading-[1.02] text-[color:var(--br-ink)]"
-                >
-                  Your BriefReady Wrapped
-                </motion.h1>
-                <motion.p
-                  {...reveal(0.16)}
-                  className="mt-4 max-w-[44ch] text-[17.5px] leading-relaxed text-[color:var(--br-ink)]/70 sm:text-[19px]"
-                >
-                  Every brief tells a story. Let&rsquo;s see yours.
-                </motion.p>
-              </div>
+              {/* 3-zone header: Exit Wrapped (left) · Main typography (center) · User & Year (right, lower & aligned with heading) */}
+              <motion.div
+                {...reveal(0)}
+                className="grid gap-3.5 md:grid-cols-[auto_minmax(0,1fr)_auto] md:items-start md:gap-7"
+              >
+                <div className="flex items-center justify-between md:block md:pt-1">
+                  <button
+                    type="button"
+                    onClick={onExit}
+                    className="inline-flex items-center gap-2 rounded-full border border-[color:var(--br-line)] bg-[color:var(--br-surface)]/80 px-4 py-1.5 text-[13.5px] font-semibold text-[color:var(--br-ink)] transition-colors duration-150 hover:border-[rgba(var(--br-ink-rgb),0.3)] hover:bg-[color:var(--br-surface)]"
+                  >
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                      <path d="M19 12H5M12 19l-7-7 7-7" />
+                    </svg>
+                    Exit Wrapped
+                  </button>
+
+                  <p className="text-[12.5px] font-semibold tracking-[0.08em] text-[color:var(--br-ink)]/55 md:hidden">
+                    {user} &middot; {currentYear}
+                  </p>
+                </div>
+
+                <div className="max-w-[640px]">
+                  <motion.p
+                    {...reveal(0.04)}
+                    className="text-[11.5px] font-bold uppercase tracking-[0.18em] text-[color:var(--br-orange)]"
+                  >
+                    BriefReady Wrapped
+                  </motion.p>
+                  <motion.h1
+                    {...reveal(0.1)}
+                    className="br-display mt-2 text-[clamp(30px,3.8vw,46px)] font-bold leading-[1.03] text-[color:var(--br-ink)]"
+                  >
+                    Your BriefReady Wrapped
+                  </motion.h1>
+                  <motion.p
+                    {...reveal(0.16)}
+                    className="mt-2 max-w-[44ch] text-[15.5px] leading-relaxed text-[color:var(--br-ink)]/70 sm:text-[17px]"
+                  >
+                    Every brief tells a story. Let&rsquo;s see yours.
+                  </motion.p>
+                </div>
+
+                <p className="hidden text-[12.5px] font-semibold tracking-[0.08em] text-[color:var(--br-ink)]/55 md:block md:self-center md:pt-4">
+                  {user} &middot; {currentYear}
+                </p>
+              </motion.div>
 
               {/* Three reporting-period options */}
               <motion.div
                 {...reveal(0.22)}
                 role="radiogroup"
                 aria-label="Choose a reporting period"
-                className="mt-10 border-t border-[color:var(--br-line)]"
+                className="mt-5 border-t border-[color:var(--br-line)] lg:mt-6"
               >
                 {/* Option 1: Custom Date Range */}
                 <div
@@ -206,19 +234,19 @@ export default function WrappedExperience({
                     role="radio"
                     aria-checked={mode === "custom"}
                     onClick={() => setMode("custom")}
-                    className="flex w-full items-start gap-4 px-4 py-5 text-left sm:px-6 sm:py-6"
+                    className="flex w-full items-start gap-4 px-4 py-3.5 text-left sm:px-5 sm:py-4"
                   >
                     <OptionIndicator selected={mode === "custom"} />
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-baseline justify-between gap-2">
-                        <span className="br-display text-[22px] font-bold sm:text-[24px]">
+                        <span className="br-display text-[20px] font-bold sm:text-[22px]">
                           Custom Date Range
                         </span>
-                        <span className="text-[13px] text-[color:var(--br-ink)]/55">
+                        <span className="text-[12.5px] text-[color:var(--br-ink)]/55">
                           Any start &amp; end date
                         </span>
                       </div>
-                      <p className="mt-1 text-[14.5px] text-[color:var(--br-ink)]/65">
+                      <p className="mt-0.5 text-[14px] text-[color:var(--br-ink)]/65">
                         Focus on a specific sprint, client milestone, or seasonal push.
                       </p>
                     </div>
@@ -234,10 +262,10 @@ export default function WrappedExperience({
                         transition={{ duration: reduced ? 0 : DUR.fast, ease: EASE_SMOOTH }}
                         className="overflow-hidden"
                       >
-                        <div className="px-4 pb-6 pl-[52px] sm:px-6 sm:pl-[62px]">
-                          <div className="grid max-w-[480px] gap-4 sm:grid-cols-2">
+                        <div className="px-4 pb-4 pl-[52px] sm:px-5 sm:pl-[56px]">
+                          <div className="grid max-w-[460px] gap-4 sm:grid-cols-2">
                             <div>
-                              <label htmlFor="wrapped-start" className="mb-1.5 block text-[12px] font-semibold uppercase tracking-[0.1em] text-[color:var(--br-ink)]/55">
+                              <label htmlFor="wrapped-start" className="mb-1 block text-[11.5px] font-semibold uppercase tracking-[0.1em] text-[color:var(--br-ink)]/55">
                                 Start date
                               </label>
                               <input
@@ -245,11 +273,11 @@ export default function WrappedExperience({
                                 type="date"
                                 value={customStart}
                                 onChange={(e) => setCustomStart(e.target.value)}
-                                className="w-full border-b-2 border-[color:var(--br-line)] bg-transparent pb-2 pt-1 text-[15px] font-semibold text-[color:var(--br-ink)] outline-none transition-colors focus:border-[color:var(--br-orange)]"
+                                className="w-full border-b-2 border-[color:var(--br-line)] bg-transparent pb-1.5 pt-0.5 text-[14.5px] font-semibold text-[color:var(--br-ink)] outline-none transition-colors focus:border-[color:var(--br-orange)]"
                               />
                             </div>
                             <div>
-                              <label htmlFor="wrapped-end" className="mb-1.5 block text-[12px] font-semibold uppercase tracking-[0.1em] text-[color:var(--br-ink)]/55">
+                              <label htmlFor="wrapped-end" className="mb-1 block text-[11.5px] font-semibold uppercase tracking-[0.1em] text-[color:var(--br-ink)]/55">
                                 End date
                               </label>
                               <input
@@ -257,7 +285,7 @@ export default function WrappedExperience({
                                 type="date"
                                 value={customEnd}
                                 onChange={(e) => setCustomEnd(e.target.value)}
-                                className="w-full border-b-2 border-[color:var(--br-line)] bg-transparent pb-2 pt-1 text-[15px] font-semibold text-[color:var(--br-ink)] outline-none transition-colors focus:border-[color:var(--br-orange)]"
+                                className="w-full border-b-2 border-[color:var(--br-line)] bg-transparent pb-1.5 pt-0.5 text-[14.5px] font-semibold text-[color:var(--br-ink)] outline-none transition-colors focus:border-[color:var(--br-orange)]"
                               />
                             </div>
                           </div>
@@ -265,7 +293,7 @@ export default function WrappedExperience({
                           {customMessage && (
                             <p
                               role="alert"
-                              className="mt-3 text-[13.5px] font-medium text-[color:var(--br-amber)]"
+                              className="mt-2 text-[13px] font-medium text-[color:var(--br-amber)]"
                             >
                               {customMessage}
                             </p>
@@ -287,19 +315,19 @@ export default function WrappedExperience({
                     role="radio"
                     aria-checked={mode === "month"}
                     onClick={() => setMode("month")}
-                    className="flex w-full items-start gap-4 px-4 py-5 text-left sm:px-6 sm:py-6"
+                    className="flex w-full items-start gap-4 px-4 py-3.5 text-left sm:px-5 sm:py-4"
                   >
                     <OptionIndicator selected={mode === "month"} />
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-baseline justify-between gap-2">
-                        <span className="br-display text-[22px] font-bold sm:text-[24px]">
+                        <span className="br-display text-[20px] font-bold sm:text-[22px]">
                           Select a Month
                         </span>
-                        <span className="text-[13px] text-[color:var(--br-ink)]/55">
+                        <span className="text-[12.5px] text-[color:var(--br-ink)]/55">
                           {currentYear}
                         </span>
                       </div>
-                      <p className="mt-1 text-[14.5px] text-[color:var(--br-ink)]/65">
+                      <p className="mt-0.5 text-[14px] text-[color:var(--br-ink)]/65">
                         Walk through a single calendar month in {currentYear}.
                       </p>
                     </div>
@@ -315,16 +343,16 @@ export default function WrappedExperience({
                         transition={{ duration: reduced ? 0 : DUR.fast, ease: EASE_SMOOTH }}
                         className="overflow-hidden"
                       >
-                        <div className="flex flex-wrap items-end gap-5 px-4 pb-6 pl-[52px] sm:px-6 sm:pl-[62px]">
-                          <div className="min-w-[210px]">
-                            <label htmlFor="wrapped-month" className="mb-1.5 block text-[12px] font-semibold uppercase tracking-[0.1em] text-[color:var(--br-ink)]/55">
+                        <div className="flex flex-wrap items-end gap-5 px-4 pb-4 pl-[52px] sm:px-5 sm:pl-[56px]">
+                          <div className="min-w-[200px]">
+                            <label htmlFor="wrapped-month" className="mb-1 block text-[11.5px] font-semibold uppercase tracking-[0.1em] text-[color:var(--br-ink)]/55">
                               Month ({currentYear})
                             </label>
                             <select
                               id="wrapped-month"
                               value={monthIndex}
                               onChange={(e) => setMonthIndex(Number(e.target.value))}
-                              className="w-full border-b-2 border-[color:var(--br-line)] bg-transparent pb-2 pt-1 text-[15.5px] font-semibold text-[color:var(--br-ink)] outline-none transition-colors focus:border-[color:var(--br-orange)]"
+                              className="w-full border-b-2 border-[color:var(--br-line)] bg-transparent pb-1.5 pt-0.5 text-[15px] font-semibold text-[color:var(--br-ink)] outline-none transition-colors focus:border-[color:var(--br-orange)]"
                             >
                               {MONTH_NAMES.map((name, idx) => (
                                 <option
@@ -337,7 +365,7 @@ export default function WrappedExperience({
                               ))}
                             </select>
                           </div>
-                          <p className="pb-1.5 text-[13.5px] text-[color:var(--br-ink)]/60">
+                          <p className="pb-1 text-[13px] text-[color:var(--br-ink)]/60">
                             {formatReadablePeriod(
                               getMonthRange(monthIndex, currentYear).startDate,
                               getMonthRange(monthIndex, currentYear).endDate,
@@ -360,19 +388,19 @@ export default function WrappedExperience({
                     role="radio"
                     aria-checked={mode === "year"}
                     onClick={() => setMode("year")}
-                    className="flex w-full items-start gap-4 px-4 py-5 text-left sm:px-6 sm:py-6"
+                    className="flex w-full items-start gap-4 px-4 py-3.5 text-left sm:px-5 sm:py-4"
                   >
                     <OptionIndicator selected={mode === "year"} />
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-baseline justify-between gap-2">
-                        <span className="br-display text-[22px] font-bold sm:text-[24px]">
+                        <span className="br-display text-[20px] font-bold sm:text-[22px]">
                           This Year
                         </span>
-                        <span className="text-[13px] text-[color:var(--br-ink)]/55">
+                        <span className="text-[12.5px] text-[color:var(--br-ink)]/55">
                           1 Jan &ndash; 31 Dec {currentYear}
                         </span>
                       </div>
-                      <p className="mt-1 text-[14.5px] text-[color:var(--br-ink)]/65">
+                      <p className="mt-0.5 text-[14px] text-[color:var(--br-ink)]/65">
                         Capture everything across the full {currentYear} calendar year.
                       </p>
                     </div>
@@ -383,7 +411,7 @@ export default function WrappedExperience({
               {/* Period summary & primary CTA */}
               <motion.div
                 {...reveal(0.28)}
-                className="mt-9 flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between"
+                className="mt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between lg:mt-6"
               >
                 <div className="min-h-[24px] space-y-1.5">
                   {selectedPeriod ? (

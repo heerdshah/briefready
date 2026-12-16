@@ -56,7 +56,7 @@ export default function DeadlineGamePage({
       animate={{ opacity: 1, y: 0 }}
       exit={reduced ? { opacity: 0 } : { opacity: 0, y: -6 }}
       transition={{ duration: reduced ? 0 : DUR.fast, ease: EASE_SMOOTH }}
-      className="my-auto flex flex-col justify-between py-6 sm:py-10"
+      className="flex flex-1 flex-col justify-between py-2 sm:py-3"
     >
       {/* Story progress bar: Page 2 of 3 */}
       <motion.div {...reveal(0.02)} className="flex flex-wrap items-center justify-between gap-3">
@@ -77,49 +77,49 @@ export default function DeadlineGamePage({
       </motion.div>
 
       {/* Main editorial composition */}
-      <div className="my-10 grid items-center gap-10 lg:my-12 lg:grid-cols-[1.06fr_0.94fr] lg:gap-14">
+      <div className="my-auto grid items-center gap-7 py-4 lg:grid-cols-[1.12fr_0.88fr] lg:gap-12 lg:py-5">
         <div>
           <motion.p
             {...reveal(0.06)}
-            className="text-[12px] font-bold uppercase tracking-[0.18em] text-[color:var(--br-violet-deep)]"
+            className="text-[11.5px] font-bold uppercase tracking-[0.18em] text-[color:var(--br-violet-deep)]"
           >
             Your Deadline Game
           </motion.p>
 
           <motion.h1
             {...reveal(0.12)}
-            className="br-display mt-3 text-[clamp(34px,4.9vw,54px)] font-bold leading-[1.03] text-[color:var(--br-ink)]"
+            className="br-display mt-2 text-[clamp(30px,3.5vw,44px)] font-bold leading-[1.03] text-[color:var(--br-ink)]"
           >
             {headline}
           </motion.h1>
 
           <motion.p
             {...reveal(0.18)}
-            className="mt-4 max-w-[46ch] text-[16.5px] leading-relaxed text-[color:var(--br-ink)]/70 sm:text-[18px]"
+            className="mt-2.5 max-w-[46ch] text-[15.5px] leading-relaxed text-[color:var(--br-ink)]/70 sm:text-[16.5px]"
           >
             {supporting}
           </motion.p>
 
           {/* Hero statistic: On-time completion rate (or honest empty state when no eligible completions) */}
-          <motion.div {...reveal(0.24)} className="mt-9">
-            <p className="text-[12px] font-bold uppercase tracking-[0.14em] text-[color:var(--br-ink)]/50">
+          <motion.div {...reveal(0.24)} className="mt-5">
+            <p className="text-[11.5px] font-bold uppercase tracking-[0.14em] text-[color:var(--br-ink)]/50">
               On-time completion rate
             </p>
             {eligible > 0 ? (
-              <div className="mt-2 flex items-baseline gap-4">
-                <span className="br-display text-[clamp(52px,6.8vw,80px)] font-bold leading-none text-[color:var(--br-ink)]">
+              <div className="mt-1.5 flex items-baseline gap-4">
+                <span className="br-display text-[clamp(44px,5vw,64px)] font-bold leading-none text-[color:var(--br-ink)]">
                   <AnimatedScore value={summary.onTimeRate} />
                 </span>
-                <span className="text-[15.5px] font-medium text-[color:var(--br-ink)]/65">
+                <span className="text-[15px] font-medium text-[color:var(--br-ink)]/65">
                   finished before deadline
                 </span>
               </div>
             ) : (
-              <div className="mt-2 flex flex-wrap items-baseline gap-x-4 gap-y-1">
-                <span className="br-display text-[clamp(34px,4.5vw,48px)] font-bold leading-none text-[color:var(--br-ink)]/55">
+              <div className="mt-1.5 flex flex-wrap items-baseline gap-x-4 gap-y-1">
+                <span className="br-display text-[clamp(28px,3.4vw,40px)] font-bold leading-none text-[color:var(--br-ink)]/55">
                   No rate yet
                 </span>
-                <span className="text-[14.5px] font-medium text-[color:var(--br-ink)]/55">
+                <span className="text-[14px] font-medium text-[color:var(--br-ink)]/55">
                   needs a deadline &amp; completion time
                 </span>
               </div>
@@ -129,14 +129,14 @@ export default function DeadlineGamePage({
           {/* Supporting typographic breakdown */}
           <motion.dl
             {...reveal(0.36)}
-            className="mt-8 grid grid-cols-2 gap-x-8 gap-y-6 border-t border-[color:var(--br-line)] pt-7"
+            className="mt-5 grid grid-cols-2 gap-x-8 gap-y-4 border-t border-[color:var(--br-line)] pt-4"
           >
             <div>
               <dt className="flex items-center gap-2 text-[12.5px] font-semibold text-[color:var(--br-ink)]/60">
                 <span className="h-2 w-2 rounded-full bg-[color:var(--br-green)]" aria-hidden />
                 Completed on time
               </dt>
-              <dd className="br-display mt-1.5 text-[34px] font-bold leading-none text-[color:var(--br-ink)]">
+              <dd className="br-display mt-1.5 text-[28px] font-bold leading-none text-[color:var(--br-ink)] sm:text-[32px]">
                 <AnimatedScore value={summary.completedOnTime} suffix="" />
               </dd>
             </div>
@@ -146,7 +146,7 @@ export default function DeadlineGamePage({
                 <span className="h-2 w-2 rounded-full bg-[color:var(--br-amber)]" aria-hidden />
                 Completed late
               </dt>
-              <dd className="br-display mt-1.5 text-[34px] font-bold leading-none text-[color:var(--br-ink)]">
+              <dd className="br-display mt-1.5 text-[28px] font-bold leading-none text-[color:var(--br-ink)] sm:text-[32px]">
                 <AnimatedScore value={summary.completedLate} suffix="" />
               </dd>
             </div>
@@ -155,14 +155,14 @@ export default function DeadlineGamePage({
           {/* Supplementary incomplete deadline counts (excluded from on-time rate & chart) */}
           <motion.dl
             {...reveal(0.42)}
-            className="mt-6 flex flex-wrap items-center gap-x-8 gap-y-3 border-t border-[color:var(--br-line)]/70 pt-5"
+            className="mt-4 flex flex-wrap items-center gap-x-8 gap-y-2 border-t border-[color:var(--br-line)]/70 pt-3.5"
           >
             <div className="flex items-baseline gap-2.5">
               <dt className="flex items-center gap-2 text-[12.5px] font-semibold text-[color:var(--br-ink)]/60">
                 <span className="h-2 w-2 rounded-full bg-[color:var(--br-violet-deep)]" aria-hidden />
                 Pending
               </dt>
-              <dd className="br-display text-[22px] font-bold leading-none text-[color:var(--br-ink)]">
+              <dd className="br-display text-[20px] font-bold leading-none text-[color:var(--br-ink)]">
                 <AnimatedScore value={summary.pending} suffix="" />
               </dd>
               <span className="text-[12px] text-[color:var(--br-ink)]/50">upcoming</span>
@@ -173,7 +173,7 @@ export default function DeadlineGamePage({
                 <span className="h-2 w-2 rounded-full bg-[color:var(--br-coral)]" aria-hidden />
                 Overdue
               </dt>
-              <dd className="br-display text-[22px] font-bold leading-none text-[color:var(--br-ink)]">
+              <dd className="br-display text-[20px] font-bold leading-none text-[color:var(--br-ink)]">
                 <AnimatedScore value={summary.overdue} suffix="" />
               </dd>
               <span className="text-[12px] text-[color:var(--br-ink)]/50">past deadline</span>
@@ -199,7 +199,7 @@ export default function DeadlineGamePage({
       {/* Bottom story navigation */}
       <motion.div
         {...reveal(0.5)}
-        className="flex flex-wrap items-center justify-between gap-4 border-t border-[color:var(--br-line)] pt-6"
+        className="flex flex-wrap items-center justify-between gap-4 border-t border-[color:var(--br-line)] pt-4 sm:pt-5"
       >
         <button
           type="button"

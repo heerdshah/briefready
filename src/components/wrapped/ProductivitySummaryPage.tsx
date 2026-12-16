@@ -47,7 +47,7 @@ export default function ProductivitySummaryPage({
       animate={{ opacity: 1, y: 0 }}
       exit={reduced ? { opacity: 0 } : { opacity: 0, y: -6 }}
       transition={{ duration: reduced ? 0 : DUR.fast, ease: EASE_SMOOTH }}
-      className="my-auto flex flex-col justify-between py-6 sm:py-10"
+      className="flex flex-1 flex-col justify-between py-2 sm:py-3"
     >
       {/* Story progress bar: Page 1 of 3 */}
       <motion.div {...reveal(0.02)} className="flex flex-wrap items-center justify-between gap-3">
@@ -68,39 +68,39 @@ export default function ProductivitySummaryPage({
       </motion.div>
 
       {/* Main editorial composition */}
-      <div className="my-10 grid items-center gap-10 lg:my-12 lg:grid-cols-[1.12fr_0.88fr] lg:gap-14">
+      <div className="my-auto grid items-center gap-7 py-4 lg:grid-cols-[1.18fr_0.82fr] lg:gap-12 lg:py-5">
         <div>
           <motion.p
             {...reveal(0.06)}
-            className="text-[12px] font-bold uppercase tracking-[0.18em] text-[color:var(--br-orange)]"
+            className="text-[11.5px] font-bold uppercase tracking-[0.18em] text-[color:var(--br-orange)]"
           >
             Your Productivity Story
           </motion.p>
 
           <motion.h1
             {...reveal(0.12)}
-            className="br-display mt-3 text-[clamp(34px,4.9vw,56px)] font-bold leading-[1.03] text-[color:var(--br-ink)]"
+            className="br-display mt-2 text-[clamp(30px,3.6vw,46px)] font-bold leading-[1.03] text-[color:var(--br-ink)]"
           >
             {headline}
           </motion.h1>
 
           <motion.p
             {...reveal(0.18)}
-            className="mt-4 max-w-[46ch] text-[16.5px] leading-relaxed text-[color:var(--br-ink)]/70 sm:text-[18px]"
+            className="mt-2.5 max-w-[46ch] text-[15.5px] leading-relaxed text-[color:var(--br-ink)]/70 sm:text-[16.5px]"
           >
             {supporting}
           </motion.p>
 
           {/* Hero statistic: Total Briefs */}
-          <motion.div {...reveal(0.24)} className="mt-9">
-            <p className="text-[12px] font-bold uppercase tracking-[0.14em] text-[color:var(--br-ink)]/50">
+          <motion.div {...reveal(0.24)} className="mt-6">
+            <p className="text-[11.5px] font-bold uppercase tracking-[0.14em] text-[color:var(--br-ink)]/50">
               Total briefs submitted
             </p>
-            <div className="mt-2 flex items-baseline gap-4">
-              <span className="br-display text-[clamp(52px,6.8vw,80px)] font-bold leading-none text-[color:var(--br-ink)]">
+            <div className="mt-1.5 flex items-baseline gap-4">
+              <span className="br-display text-[clamp(44px,5vw,66px)] font-bold leading-none text-[color:var(--br-ink)]">
                 <AnimatedScore value={summary.totalBriefs} suffix="" />
               </span>
-              <span className="text-[15.5px] font-medium text-[color:var(--br-ink)]/65">
+              <span className="text-[15px] font-medium text-[color:var(--br-ink)]/65">
                 {summary.totalBriefs === 1 ? "brief submitted" : "briefs submitted"}
               </span>
             </div>
@@ -109,14 +109,14 @@ export default function ProductivitySummaryPage({
           {/* Secondary typographic breakdown */}
           <motion.dl
             {...reveal(0.34)}
-            className="mt-8 grid grid-cols-2 gap-x-8 gap-y-6 border-t border-[color:var(--br-line)] pt-7 sm:grid-cols-3"
+            className="mt-5 grid grid-cols-2 gap-x-6 gap-y-4 border-t border-[color:var(--br-line)] pt-5 sm:grid-cols-3"
           >
             <div>
               <dt className="flex items-center gap-2 text-[12.5px] font-semibold text-[color:var(--br-ink)]/60">
                 <span className="h-2 w-2 rounded-full bg-[color:var(--br-green)]" aria-hidden />
                 Completed
               </dt>
-              <dd className="br-display mt-1.5 text-[34px] font-bold leading-none text-[color:var(--br-ink)]">
+              <dd className="br-display mt-1.5 text-[28px] font-bold leading-none text-[color:var(--br-ink)] sm:text-[32px]">
                 <AnimatedScore value={summary.completedBriefs} suffix="" />
               </dd>
             </div>
@@ -126,7 +126,7 @@ export default function ProductivitySummaryPage({
                 <span className="h-2 w-2 rounded-full bg-[color:var(--br-coral)]" aria-hidden />
                 Still in progress
               </dt>
-              <dd className="br-display mt-1.5 text-[34px] font-bold leading-none text-[color:var(--br-ink)]">
+              <dd className="br-display mt-1.5 text-[28px] font-bold leading-none text-[color:var(--br-ink)] sm:text-[32px]">
                 <AnimatedScore value={summary.inProgressBriefs} suffix="" />
               </dd>
             </div>
@@ -136,7 +136,7 @@ export default function ProductivitySummaryPage({
                 <span className="h-2 w-2 rounded-full bg-[color:var(--br-violet-deep)]" aria-hidden />
                 Completion rate
               </dt>
-              <dd className="br-display mt-1.5 text-[34px] font-bold leading-none text-[color:var(--br-ink)]">
+              <dd className="br-display mt-1.5 text-[28px] font-bold leading-none text-[color:var(--br-ink)] sm:text-[32px]">
                 <AnimatedScore value={summary.completionRate} />
               </dd>
             </div>
@@ -160,7 +160,7 @@ export default function ProductivitySummaryPage({
       {/* Bottom story navigation */}
       <motion.div
         {...reveal(0.42)}
-        className="flex flex-wrap items-center justify-between gap-4 border-t border-[color:var(--br-line)] pt-6"
+        className="flex flex-wrap items-center justify-between gap-4 border-t border-[color:var(--br-line)] pt-4 sm:pt-5"
       >
         <button
           type="button"

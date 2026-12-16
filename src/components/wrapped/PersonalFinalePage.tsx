@@ -81,7 +81,7 @@ export default function PersonalFinalePage({
       animate={{ opacity: 1 }}
       exit={reduced ? { opacity: 0 } : { opacity: 0, y: -6 }}
       transition={{ duration: reduced ? 0 : DUR.fast, ease: EASE_SMOOTH }}
-      className="relative my-auto flex flex-col justify-between py-6 sm:py-10"
+      className="relative flex flex-1 flex-col justify-between py-2 sm:py-3"
     >
       {/* Subtle atmospheric decorative arc behind the editorial focal point */}
       <motion.div
@@ -89,7 +89,7 @@ export default function PersonalFinalePage({
         initial={reduced ? { opacity: 1 } : { opacity: 0, scale: 0.96 }}
         animate={{ opacity: 1, scale: 1 }}
         transition={reduced ? { duration: 0 } : { duration: 0.85, ease: EASE_SMOOTH }}
-        className="pointer-events-none absolute -right-12 top-1/2 -z-0 hidden h-[380px] w-[380px] -translate-y-1/2 sm:block"
+        className="pointer-events-none absolute -right-12 top-1/2 -z-0 hidden h-[320px] w-[320px] -translate-y-1/2 sm:block lg:h-[360px] lg:w-[360px]"
       >
         <svg viewBox="0 0 380 380" fill="none" className="h-full w-full">
           <circle
@@ -138,7 +138,7 @@ export default function PersonalFinalePage({
       </motion.div>
 
       {/* Main editorial closing composition */}
-      <div className="relative z-10 my-12 max-w-[740px] sm:my-16">
+      <div className="relative z-10 my-auto max-w-[780px] py-4 lg:py-6">
         <motion.p
           {...reveal(0.08)}
           style={{ color: accentColor }}
@@ -151,7 +151,7 @@ export default function PersonalFinalePage({
           variants={headlineContainerVariants}
           initial="initial"
           animate="animate"
-          className="br-display mt-4 text-[clamp(36px,5.5vw,62px)] font-bold leading-[1.04] tracking-[-0.012em] text-[color:var(--br-ink)]"
+          className="br-display mt-3 text-[clamp(32px,4.4vw,54px)] font-bold leading-[1.04] tracking-[-0.012em] text-[color:var(--br-ink)]"
         >
           {message.headlineLines.map((line, index) => (
             <motion.span
@@ -166,7 +166,7 @@ export default function PersonalFinalePage({
 
         <motion.p
           {...reveal(0.46)}
-          className="mt-6 max-w-[48ch] text-[17px] leading-relaxed text-[color:var(--br-ink)]/75 sm:text-[19.5px]"
+          className="mt-4 max-w-[50ch] text-[16.5px] leading-relaxed text-[color:var(--br-ink)]/75 sm:text-[18px]"
         >
           {message.supporting}
         </motion.p>
@@ -174,7 +174,7 @@ export default function PersonalFinalePage({
         {/* Subtle typographic story recap strip (no boxed dashboard cards) */}
         <motion.div
           {...reveal(0.58)}
-          className="mt-10 flex flex-wrap items-center gap-x-6 gap-y-2.5 border-t border-[color:var(--br-line)] pt-6 text-[13.5px] font-semibold text-[color:var(--br-ink)]/65"
+          className="mt-7 flex flex-wrap items-center gap-x-6 gap-y-2.5 border-t border-[color:var(--br-line)] pt-5 text-[13.5px] font-semibold text-[color:var(--br-ink)]/65"
         >
           <span>
             <strong className="font-bold text-[color:var(--br-ink)]">{summary.completedBriefs}</strong> of{" "}
@@ -208,7 +208,7 @@ export default function PersonalFinalePage({
       {/* Bottom finale navigation */}
       <motion.div
         {...reveal(0.7)}
-        className="relative z-10 flex flex-wrap items-center justify-between gap-4 border-t border-[color:var(--br-line)] pt-6"
+        className="relative z-10 flex flex-wrap items-center justify-between gap-4 border-t border-[color:var(--br-line)] pt-4 sm:pt-5"
       >
         <button
           type="button"

@@ -991,7 +991,7 @@ export default function AccountPage({
       />
       <DeadlineToasts toasts={toasts} onDismiss={dismiss} onView={() => { setTab("notifications"); window.scrollTo({ top: 0, behavior: "smooth" }); }} />
       <Toaster toast={toast} onClose={() => setToast(null)} />
-      <Footer />
+      {!wrappedOpen && <Footer />}
     </div>
   );
 }

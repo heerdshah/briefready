@@ -53,10 +53,10 @@ export default function DeadlineBarChart({
       className="w-full max-w-[460px] select-none"
     >
       {/* Top headroom guarantees value labels above 100%-tall bars never clip */}
-      <div className="pt-10">
+      <div className="pt-8">
         <div className="grid grid-cols-[34px_1fr] items-end gap-x-3 sm:grid-cols-[40px_1fr] sm:gap-x-4">
           {/* Y-axis scale ticks */}
-          <div className="relative h-[220px] sm:h-[260px]" aria-hidden>
+          <div className="relative h-[200px] sm:h-[236px]" aria-hidden>
             {ticks.map((tick) => {
               const bottomPct = (tick / axisMax) * 100;
               return (
@@ -72,7 +72,7 @@ export default function DeadlineBarChart({
           </div>
 
           {/* Plot canvas */}
-          <div className="relative h-[220px] overflow-visible sm:h-[260px]">
+          <div className="relative h-[200px] overflow-visible sm:h-[236px]">
             {/* Horizontal gridlines for positive ticks */}
             {ticks
               .filter((tick) => tick > 0)
@@ -181,7 +181,7 @@ export default function DeadlineBarChart({
           initial={reduced ? { opacity: 1 } : { opacity: 0, y: 4 }}
           animate={{ opacity: 1, y: 0 }}
           transition={reduced ? { duration: 0 } : { duration: DUR.medium, delay: 0.48, ease: EASE_SMOOTH }}
-          className="mt-3.5 grid grid-cols-[34px_1fr] gap-x-3 sm:grid-cols-[40px_1fr] sm:gap-x-4"
+          className="mt-3 grid grid-cols-[34px_1fr] gap-x-3 sm:grid-cols-[40px_1fr] sm:gap-x-4"
         >
           <div aria-hidden />
           <div className="grid grid-cols-2 gap-6 px-3 sm:gap-10 sm:px-7">

@@ -36,7 +36,7 @@ export default function ProductivityDonut({
       <div
         role="img"
         aria-label={ariaLabel}
-        className="relative h-[230px] w-[230px] sm:h-[260px] sm:w-[260px]"
+        className="relative h-[216px] w-[216px] sm:h-[244px] sm:w-[244px]"
       >
         <svg viewBox={`0 0 ${SIZE} ${SIZE}`} className="h-full w-full overflow-visible">
           {total === 0 ? (
@@ -133,7 +133,7 @@ export default function ProductivityDonut({
           initial={reduced ? { opacity: 1 } : { opacity: 0, y: 6 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: reduced ? 0 : 0.35, delay: reduced ? 0 : 0.52, ease: EASE_SMOOTH }}
-          className="mt-6 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-[13.5px] font-semibold"
+          className="mt-4 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-[13.5px] font-semibold"
         >
           <span className="inline-flex items-center gap-2 text-[color:var(--br-ink)]/80">
             <span className="h-2.5 w-2.5 rounded-full bg-[color:var(--br-green)]" aria-hidden />
