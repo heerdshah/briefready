@@ -2,6 +2,13 @@ import { AnimatePresence, motion } from "framer-motion";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { briefMarkdown } from "../engine/compose";
 import { copyText, downloadPdf } from "../lib/exportBrief";
+import {
+  clearBriefReminderState,
+  hasReminderSyncEndpoint,
+  noteLoadedBriefDeadlines,
+  resetBriefReminderSyncState,
+  syncBriefReminderCloud,
+} from "../lib/briefReminders";
 import { DUR, EASE_SMOOTH } from "../lib/motion";
 import type { AuthSource, SignOutResult } from "../lib/auth";
 import {
@@ -164,6 +171,9 @@ export default function AccountPage({
     timer.current = window.setTimeout(() => setToast(null), action ? 7000 : 3500);
   }, []);
   useEffect(() => () => window.clearTimeout(timer.current), []);
+  useEffect(() => () => {
+    resetBriefReminderSyncState();
+  }, [user, isCloud]);
 
   useEffect(() => {
     if (!isCloud) {
@@ -186,6 +196,7 @@ export default function AccountPage({
       }
       setItems(res.data.history);
       setTrash(res.data.trash);
+      noteLoadedBriefDeadlines(res.data.history);
       if (res.data.migrationError) say(res.data.migrationError);
     });
     return () => {
@@ -294,6 +305,11 @@ export default function AccountPage({
     if (doneSeqRef.current[id] === seq) {
       setItems((prev) => prev.map((i) => (i.id === id ? res.data : i)));
     }
+    if (nextDone) {
+      clearBriefReminderState(id);
+    } else if (hasReminderSyncEndpoint()) {
+      void syncBriefReminderCloud(res.data, { force: true });
+    }
     if (doneMessage) say(doneMessage);
   };
 
@@ -329,6 +345,9 @@ export default function AccountPage({
     }
     setTrash((prev) => prev.filter((i) => i.id !== id));
     setItems((prev) => [res.data, ...prev.filter((i) => i.id !== id)]);
+    if (!res.data.done && hasReminderSyncEndpoint()) {
+      void syncBriefReminderCloud(res.data, { force: true });
+    }
     say("Brief restored to History");
   };
 
@@ -358,6 +377,7 @@ export default function AccountPage({
       say(res.error);
       return;
     }
+    clearBriefReminderState(it.id);
     setItems((prev) => prev.filter((i) => i.id !== it.id));
     setTrash((prev) => [res.data, ...prev.filter((i) => i.id !== it.id)]);
     say("Moved to Recently deleted", { label: "Undo", run: () => void handleRestore(it.id) });
@@ -374,6 +394,9 @@ export default function AccountPage({
       return;
     }
     setItems((prev) => [res.data, ...prev]);
+    if (!res.data.done && hasReminderSyncEndpoint()) {
+      void syncBriefReminderCloud(res.data);
+    }
     say("Copy created. It is in your history.");
   };
   const commitRename = async () => {
@@ -919,6 +942,8 @@ export default function AccountPage({
         <AccountSettings
           user={user}
           authSource={authSource}
+          briefs={items}
+          briefsLoading={cloudLoading}
           onUserChanged={onUserChanged}
           onAccountDeleted={onAccountDeleted}
           notify={say}

@@ -1,5 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import {
+  createBriefReminderSyncer,
+  fetchEmailReminderPreference,
+  postBriefReminderSync,
+  updateEmailReminderPreference,
+} from "../src/lib/briefReminderClient.ts";
+import { briefDeadlineFor } from "../src/lib/deadlines.ts";
 import { createApp } from "./index.mjs";
 import {
   computeReminderAtIso,
@@ -346,4 +353,373 @@ test("HTTP endpoint /api/reminders/sync enforces auth and never trusts client us
   } finally {
     await new Promise((resolve) => app.close(resolve));
   }
+});
+
+function makeBriefItem({
+  id = PROJECT_ID,
+  title = "Agency landing page",
+  done = false,
+  deadlinePhrase = "in 1 hour",
+  createdAt = NOW,
+} = {}) {
+  return {
+    id,
+    title,
+    createdAt,
+    updatedAt: createdAt,
+    done,
+    session: {
+      messages: [{ id: "m0", kind: "original", text: `Build landing page ${deadlinePhrase ?? ""}`.trim() }],
+      fields: deadlinePhrase
+        ? [
+            {
+              id: "f-deadline",
+              key: "deadline",
+              label: "Deadline",
+              status: "confirmed",
+              value: deadlinePhrase,
+              quote: deadlinePhrase,
+              span: { msgId: "m0", start: 0, end: deadlinePhrase.length },
+              ask: "When do you need this?",
+            },
+          ]
+        : [],
+      alerts: [],
+      suggestions: [],
+      masked: [],
+    },
+    times: { m0: createdAt },
+  };
+}
+
+test("email reminder preference client defaults to OFF, persists toggles, and handles errors", async () => {
+  let row = {
+    email_reminders_enabled: false,
+    timezone: "UTC",
+    default_timing: "auto",
+  };
+  let shouldError = false;
+
+  const mockPrefsClient = {
+    from() {
+      return {
+        select() {
+          return {
+            eq(col, val) {
+              assert.equal(col, "user_id");
+              assert.equal(val, UID);
+              return {
+                async maybeSingle() {
+                  if (shouldError) return { data: null, error: { message: "db failure" } };
+                  return { data: row, error: null };
+                },
+              };
+            },
+          };
+        },
+        update(values) {
+          return {
+            eq(col, val) {
+              assert.equal(col, "user_id");
+              assert.equal(val, UID);
+              return {
+                select() {
+                  return {
+                    async maybeSingle() {
+                      if (shouldError) return { data: null, error: { message: "Failed to fetch" } };
+                      row = { ...row, ...values };
+                      return { data: row, error: null };
+                    },
+                  };
+                },
+              };
+            },
+          };
+        },
+      };
+    },
+  };
+
+  const initial = await fetchEmailReminderPreference(mockPrefsClient, UID);
+  assert.equal(initial.ok, true);
+  assert.equal(initial.data.emailRemindersEnabled, false);
+  assert.equal(initial.data.defaultTiming, "auto");
+
+  const enabled = await updateEmailReminderPreference(mockPrefsClient, UID, true, {
+    currentTimezone: initial.data.timezone,
+    detectTimeZone: () => "Asia/Kolkata",
+  });
+  assert.equal(enabled.ok, true);
+  assert.equal(enabled.data.emailRemindersEnabled, true);
+  assert.equal(enabled.data.timezone, "Asia/Kolkata");
+
+  const reloaded = await fetchEmailReminderPreference(mockPrefsClient, UID);
+  assert.equal(reloaded.ok, true);
+  assert.equal(reloaded.data.emailRemindersEnabled, true);
+
+  const disabled = await updateEmailReminderPreference(mockPrefsClient, UID, false, {
+    currentTimezone: reloaded.data.timezone,
+  });
+  assert.equal(disabled.ok, true);
+  assert.equal(disabled.data.emailRemindersEnabled, false);
+  assert.equal(disabled.data.timezone, "Asia/Kolkata");
+
+  shouldError = true;
+  const errRead = await fetchEmailReminderPreference(mockPrefsClient, UID);
+  assert.equal(errRead.ok, false);
+  const errWrite = await updateEmailReminderPreference(mockPrefsClient, UID, true);
+  assert.equal(errWrite.ok, false);
+  assert.match(errWrite.error, /Network error/i);
+});
+
+test("brief lifecycle reminder sync: new brief, deadline change, completion/reopen, no-deadline, and dedupe", async () => {
+  const state = {
+    preferences: [{
+      user_id: UID,
+      email_reminders_enabled: true,
+      timezone: "UTC",
+      default_timing: "auto",
+    }],
+    briefs: [{ id: PROJECT_ID, title: "Agency landing page", done: false, deleted_at: null }],
+    reminders: [],
+  };
+  let seq = 0;
+  let httpCalls = 0;
+
+  const backendFetch = async (url, init = {}) => {
+    const parsed = new URL(url);
+    const method = (init.method ?? "GET").toUpperCase();
+    if (parsed.pathname === "/auth/v1/user") {
+      return jsonRes({ user: { id: UID, user_metadata: { username: "najuk" } } });
+    }
+    if (parsed.pathname === "/rest/v1/briefready_reminder_preferences") return jsonRes(state.preferences);
+    if (parsed.pathname === "/rest/v1/briefs") return jsonRes(state.briefs);
+    if (parsed.pathname === "/rest/v1/briefready_brief_deadline_reminders") {
+      if (method === "GET") {
+        const status = parsed.searchParams.get("status");
+        if (status === "in.(scheduled,processing,failed)") {
+          return jsonRes(state.reminders.filter((r) => ["scheduled", "processing", "failed"].includes(r.status)));
+        }
+        return jsonRes(state.reminders);
+      }
+      if (method === "POST") {
+        const row = { id: `brem-${++seq}`, attempt_count: 0, ...JSON.parse(init.body) };
+        state.reminders.unshift(row);
+        return jsonRes([row], 201);
+      }
+      if (method === "PATCH") {
+        const idEq = parsed.searchParams.get("id")?.replace(/^eq\./, "");
+        const patch = JSON.parse(init.body);
+        const updated = [];
+        state.reminders = state.reminders.map((r) => {
+          if (r.id === idEq && ["scheduled", "processing", "failed"].includes(r.status)) {
+            const next = { ...r, ...patch };
+            updated.push(next);
+            return next;
+          }
+          return r;
+        });
+        return jsonRes(updated);
+      }
+    }
+    throw new Error(`Unexpected backend fetch: ${method} ${parsed.pathname}`);
+  };
+
+  const app = createApp({ ...baseCfg, fetch: backendFetch });
+  const port = await new Promise((resolve) => app.listen(0, () => resolve(app.address().port)));
+
+  try {
+    const wrappedFetch = async (url, init) => {
+      httpCalls += 1;
+      return fetch(url, init);
+    };
+    const syncer = createBriefReminderSyncer({
+      extractDeadline: briefDeadlineFor,
+      getApiBase: () => `http://localhost:${port}`,
+      getAccessToken: async () => "valid-jwt",
+      fetch: wrappedFetch,
+      sleep: async () => {},
+    });
+
+    // 1. New brief with NO deadline detected makes 0 sync requests.
+    const noDeadlineBrief = makeBriefItem({
+      id: "55555555-5555-4555-8555-555555555555",
+      deadlinePhrase: null,
+    });
+    const noDlRes = await syncer.syncBrief(noDeadlineBrief);
+    assert.equal(noDlRes.ok, true);
+    assert.equal(noDlRes.skipped, true);
+    assert.equal(httpCalls, 0);
+
+    // 2. New brief WITH detected deadline schedules a reminder.
+    const brief1 = makeBriefItem({ deadlinePhrase: "in 1 hour" });
+    const createdRes = await syncer.syncBrief(brief1);
+    assert.equal(createdRes.ok, true);
+    assert.equal(createdRes.scheduled, 1);
+    assert.equal(httpCalls, 1);
+    assert.equal(state.reminders.filter((r) => r.status === "scheduled").length, 1);
+
+    // 3. Duplicate sync with identical brief deadline is skipped client-side.
+    const dupRes = await syncer.syncBrief(brief1);
+    assert.equal(dupRes.ok, true);
+    assert.equal(dupRes.skipped, true);
+    assert.equal(httpCalls, 1);
+
+    // 4. Concurrent duplicate forced syncs coalesce into a single HTTP request.
+    const [concA, concB] = await Promise.all([
+      syncer.syncBrief(brief1, { force: true }),
+      syncer.syncBrief(brief1, { force: true }),
+    ]);
+    assert.equal(concA.ok, true);
+    assert.equal(concB.ok, true);
+    assert.equal(httpCalls, 2);
+    assert.equal(state.reminders.filter((r) => r.status === "scheduled").length, 1);
+
+    // 5. Deadline changed cancels the old reminder and schedules replacement.
+    const briefEdited = makeBriefItem({ deadlinePhrase: "in 3 days" });
+    const editedRes = await syncer.syncBrief(briefEdited);
+    assert.equal(editedRes.ok, true);
+    assert.equal(editedRes.cancelled, 1);
+    assert.equal(editedRes.scheduled, 1);
+    assert.equal(httpCalls, 3);
+    assert.equal(state.reminders.filter((r) => r.status === "cancelled").length, 1);
+    assert.equal(state.reminders.filter((r) => r.status === "scheduled").length, 1);
+    assert.equal(
+      state.reminders.find((r) => r.status === "scheduled")?.reminder_policy,
+      "other_24h",
+    );
+
+    // 6. Brief completed cancels active reminder (simulating DB trigger), then reopening reschedules it.
+    state.briefs[0].done = true;
+    state.reminders = state.reminders.map((r) => (
+      r.status === "scheduled"
+        ? { ...r, status: "cancelled", cancellation_reason: "brief_completed" }
+        : r
+    ));
+    syncer.clearBriefState(briefEdited.id);
+
+    state.briefs[0].done = false;
+    const reopenedRes = await syncer.syncBrief({ ...briefEdited, done: false }, { force: true });
+    assert.equal(reopenedRes.ok, true);
+    assert.equal(reopenedRes.scheduled, 1);
+    assert.equal(state.reminders.filter((r) => r.status === "scheduled").length, 1);
+
+    // 7. Removing a deadline from an existing brief cancels the scheduled reminder.
+    const clearedRes = await syncer.syncBrief(makeBriefItem({ deadlinePhrase: null }));
+    assert.equal(clearedRes.ok, true);
+    assert.equal(clearedRes.cancelled, 1);
+    assert.equal(state.reminders.filter((r) => r.status === "scheduled").length, 0);
+
+    // 8. Loaded brief that had a deadline in DB still cancels if deadline is cleared on first edit.
+    const freshSyncer = createBriefReminderSyncer({
+      extractDeadline: briefDeadlineFor,
+      getApiBase: () => `http://localhost:${port}`,
+      getAccessToken: async () => "valid-jwt",
+      fetch: wrappedFetch,
+      sleep: async () => {},
+    });
+    const prevCalls = httpCalls;
+    await freshSyncer.syncBrief(brief1); // re-schedule
+    assert.equal(state.reminders.filter((r) => r.status === "scheduled").length, 1);
+    const secondTabSyncer = createBriefReminderSyncer({
+      extractDeadline: briefDeadlineFor,
+      getApiBase: () => `http://localhost:${port}`,
+      getAccessToken: async () => "valid-jwt",
+      fetch: wrappedFetch,
+      sleep: async () => {},
+    });
+    secondTabSyncer.noteLoadedBriefs([brief1]);
+    const removedOnSecondTab = await secondTabSyncer.syncBrief(makeBriefItem({ deadlinePhrase: null }));
+    assert.equal(removedOnSecondTab.ok, true);
+    assert.equal(removedOnSecondTab.cancelled, 1);
+    assert.equal(httpCalls > prevCalls, true);
+    assert.equal(state.reminders.filter((r) => r.status === "scheduled").length, 0);
+
+    // 9. Toggling preferences disabled cancels active reminders for all synced briefs.
+    await syncer.syncBrief(brief1, { force: true });
+    assert.equal(state.reminders.filter((r) => r.status === "scheduled").length, 1);
+    state.preferences[0].email_reminders_enabled = false;
+    const disabledSync = await syncer.syncBriefs([brief1], { force: true });
+    assert.equal(disabledSync.ok, true);
+    assert.equal(disabledSync.cancelled, 1);
+    assert.equal(state.reminders.filter((r) => r.status === "scheduled").length, 0);
+  } finally {
+    await new Promise((resolve) => app.close(resolve));
+  }
+});
+
+test("postBriefReminderSync retries transient failures, avoids retrying 401, and does not cache failed syncs", async () => {
+  const sleepCalls = [];
+  let attempt = 0;
+
+  const transientSuccessFetch = async () => {
+    attempt += 1;
+    if (attempt === 1) throw new Error("ECONNRESET");
+    if (attempt === 2) return jsonRes({ error: "temporary_error" }, 502);
+    return jsonRes({ ok: true, scheduled: 1, cancelled: 0 }, 200);
+  };
+
+  const recovered = await postBriefReminderSync({
+    apiBase: "https://api.example.test",
+    accessToken: "jwt",
+    briefIds: [PROJECT_ID],
+    briefDeadlines: [{
+      briefId: PROJECT_ID,
+      originalDeadline: "in 1 hour",
+      deadlineAt: "2026-12-15T11:00:00.000Z",
+    }],
+    fetch: transientSuccessFetch,
+    sleep: async (ms) => { sleepCalls.push(ms); },
+    retryDelaysMs: [10, 20],
+    maxAttempts: 3,
+  });
+  assert.equal(recovered.ok, true);
+  assert.equal(recovered.attempts, 3);
+  assert.deepEqual(sleepCalls, [10, 20]);
+
+  let unauthAttempts = 0;
+  const unauthRes = await postBriefReminderSync({
+    apiBase: "https://api.example.test",
+    accessToken: "bad-jwt",
+    briefIds: [PROJECT_ID],
+    briefDeadlines: [],
+    fetch: async () => {
+      unauthAttempts += 1;
+      return jsonRes({ error: "invalid_session", message: "Expired" }, 401);
+    },
+    sleep: async () => {},
+    maxAttempts: 3,
+  });
+  assert.equal(unauthRes.ok, false);
+  assert.equal(unauthRes.attempts, 1);
+  assert.equal(unauthAttempts, 1);
+
+  // Syncer must allow retrying after a failed attempt rather than marking the brief as synced.
+  let failOnce = true;
+  let calls = 0;
+  const syncer = createBriefReminderSyncer({
+    extractDeadline: briefDeadlineFor,
+    getApiBase: () => "https://api.example.test",
+    getAccessToken: async () => "jwt",
+    fetch: async () => {
+      calls += 1;
+      if (failOnce) {
+        failOnce = false;
+        return jsonRes({ error: "bad_gateway" }, 503);
+      }
+      return jsonRes({ ok: true, scheduled: 1, cancelled: 0 }, 200);
+    },
+    sleep: async () => {},
+    maxAttempts: 1,
+  });
+
+  const item = makeBriefItem();
+  const firstFail = await syncer.syncBrief(item);
+  assert.equal(firstFail.ok, false);
+  assert.equal(calls, 1);
+
+  const retryPass = await syncer.syncBrief(item);
+  assert.equal(retryPass.ok, true);
+  assert.equal(retryPass.scheduled, 1);
+  assert.equal(calls, 2);
 });
