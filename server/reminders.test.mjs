@@ -3,8 +3,10 @@ import test from "node:test";
 import {
   createBriefReminderSyncer,
   fetchEmailReminderPreference,
+  fetchEmailReminderPreferenceFromSession,
   postBriefReminderSync,
   updateEmailReminderPreference,
+  updateEmailReminderPreferenceFromSession,
 } from "../src/lib/briefReminderClient.ts";
 import { briefDeadlineFor } from "../src/lib/deadlines.ts";
 import { createApp } from "./index.mjs";
@@ -722,4 +724,92 @@ test("postBriefReminderSync retries transient failures, avoids retrying 401, and
   assert.equal(retryPass.ok, true);
   assert.equal(retryPass.scheduled, 1);
   assert.equal(calls, 2);
+});
+
+test("session-scoped preference helpers catch rejected getSession lookups and unexpected query errors", async () => {
+  const dummyClient = {
+    from() {
+      throw new Error("Unexpected client crash");
+    },
+  };
+
+  // 1. Rejected auth.getSession() must never escape as an unhandled rejection.
+  const rejectedSession = async () => {
+    throw new Error("Web lock acquisition failed");
+  };
+  const loadRejected = await fetchEmailReminderPreferenceFromSession(rejectedSession, dummyClient);
+  assert.equal(loadRejected.ok, false);
+  assert.match(loadRejected.error, /Could not load email deadline reminder preference/i);
+
+  const saveRejected = await updateEmailReminderPreferenceFromSession(rejectedSession, dummyClient, true);
+  assert.equal(saveRejected.ok, false);
+  assert.match(saveRejected.error, /Could not update email deadline reminder preference/i);
+
+  // 2. Missing/expired session returns readable session-expired error.
+  const emptySession = async () => ({ data: { session: null }, error: null });
+  const loadExpired = await fetchEmailReminderPreferenceFromSession(emptySession, dummyClient);
+  assert.equal(loadExpired.ok, false);
+  assert.match(loadExpired.error, /session has expired/i);
+
+  const erroredSession = async () => ({ data: { session: null }, error: { message: "Auth error" } });
+  const saveExpired = await updateEmailReminderPreferenceFromSession(erroredSession, dummyClient, false);
+  assert.equal(saveExpired.ok, false);
+  assert.match(saveExpired.error, /session has expired/i);
+
+  // 3. Valid session with unexpectedly throwing Supabase client resolves safely to { ok: false }.
+  const validSession = async () => ({ data: { session: { user: { id: UID } } }, error: null });
+  const loadCrash = await fetchEmailReminderPreferenceFromSession(validSession, dummyClient);
+  assert.equal(loadCrash.ok, false);
+  assert.match(loadCrash.error, /Could not load email deadline reminder preference/i);
+
+  const saveCrash = await updateEmailReminderPreferenceFromSession(validSession, dummyClient, true);
+  assert.equal(saveCrash.ok, false);
+  assert.match(saveCrash.error, /Network error/i);
+
+  // 4. Valid session + working client preserves persistence and timezone upgrade.
+  let stored = { email_reminders_enabled: false, timezone: "UTC", default_timing: "auto" };
+  const okClient = {
+    from() {
+      return {
+        select() {
+          return {
+            eq() {
+              return {
+                async maybeSingle() {
+                  return { data: stored, error: null };
+                },
+              };
+            },
+          };
+        },
+        update(values) {
+          return {
+            eq() {
+              return {
+                select() {
+                  return {
+                    async maybeSingle() {
+                      stored = { ...stored, ...values };
+                      return { data: stored, error: null };
+                    },
+                  };
+                },
+              };
+            },
+          };
+        },
+      };
+    },
+  };
+  const loaded = await fetchEmailReminderPreferenceFromSession(validSession, okClient);
+  assert.equal(loaded.ok, true);
+  assert.equal(loaded.data.emailRemindersEnabled, false);
+
+  const saved = await updateEmailReminderPreferenceFromSession(validSession, okClient, true, {
+    currentTimezone: loaded.data.timezone,
+    detectTimeZone: () => "Asia/Kolkata",
+  });
+  assert.equal(saved.ok, true);
+  assert.equal(saved.data.emailRemindersEnabled, true);
+  assert.equal(saved.data.timezone, "Asia/Kolkata");
 });

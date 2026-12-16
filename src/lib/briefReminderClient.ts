@@ -164,6 +164,48 @@ export async function updateEmailReminderPreference(
   }
 }
 
+export type SessionLookupFn = () => Promise<{
+  data?: { session?: { user?: { id?: string | null } | null } | null } | null;
+  error?: { message?: string } | null;
+}>;
+
+export async function fetchEmailReminderPreferenceFromSession(
+  getSession: SessionLookupFn,
+  client: ReminderPreferencesQueryClient,
+): Promise<{ ok: true; data: EmailReminderPreference } | { ok: false; error: string }> {
+  try {
+    const { data: sessionData, error: sessionErr } = await getSession();
+    const uid = sessionData?.session?.user?.id;
+    if (sessionErr || !uid) {
+      return { ok: false, error: "Your session has expired. Please sign in again." };
+    }
+    return await fetchEmailReminderPreference(client, uid);
+  } catch {
+    return { ok: false, error: "Could not load email deadline reminder preference." };
+  }
+}
+
+export async function updateEmailReminderPreferenceFromSession(
+  getSession: SessionLookupFn,
+  client: ReminderPreferencesQueryClient,
+  emailRemindersEnabled: boolean,
+  options?: {
+    currentTimezone?: string;
+    detectTimeZone?: () => string;
+  },
+): Promise<{ ok: true; data: EmailReminderPreference } | { ok: false; error: string }> {
+  try {
+    const { data: sessionData, error: sessionErr } = await getSession();
+    const uid = sessionData?.session?.user?.id;
+    if (sessionErr || !uid) {
+      return { ok: false, error: "Your session has expired. Please sign in again." };
+    }
+    return await updateEmailReminderPreference(client, uid, emailRemindersEnabled, options);
+  } catch {
+    return { ok: false, error: "Could not update email deadline reminder preference. Please try again." };
+  }
+}
+
 export type DeadlineTargetExtractor = (item: HistoryItem) => BriefDeadlineTarget | null;
 
 export interface BriefSyncBatch {

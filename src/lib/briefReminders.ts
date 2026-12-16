@@ -1,7 +1,7 @@
 import {
   createBriefReminderSyncer,
-  fetchEmailReminderPreference,
-  updateEmailReminderPreference,
+  fetchEmailReminderPreferenceFromSession,
+  updateEmailReminderPreferenceFromSession,
   type EmailReminderPreference,
   type ReminderPreferencesQueryClient,
   type ReminderSyncResult,
@@ -61,27 +61,28 @@ export const syncAllBriefRemindersCloud = (
 export async function getEmailReminderPreferenceCloud(): Promise<
   { ok: true; data: EmailReminderPreference } | { ok: false; error: string }
 > {
-  const { data: sessionData, error: sessionErr } = await supabase.auth.getSession();
-  const uid = sessionData.session?.user?.id;
-  if (sessionErr || !uid) {
-    return { ok: false, error: "Your session has expired. Please sign in again." };
+  try {
+    return await fetchEmailReminderPreferenceFromSession(
+      () => supabase.auth.getSession(),
+      supabase as unknown as ReminderPreferencesQueryClient,
+    );
+  } catch {
+    return { ok: false, error: "Could not load email deadline reminder preference." };
   }
-  return fetchEmailReminderPreference(supabase as unknown as ReminderPreferencesQueryClient, uid);
 }
 
 export async function setEmailReminderPreferenceCloud(
   enabled: boolean,
   currentTimezone?: string,
 ): Promise<{ ok: true; data: EmailReminderPreference } | { ok: false; error: string }> {
-  const { data: sessionData, error: sessionErr } = await supabase.auth.getSession();
-  const uid = sessionData.session?.user?.id;
-  if (sessionErr || !uid) {
-    return { ok: false, error: "Your session has expired. Please sign in again." };
+  try {
+    return await updateEmailReminderPreferenceFromSession(
+      () => supabase.auth.getSession(),
+      supabase as unknown as ReminderPreferencesQueryClient,
+      enabled,
+      { currentTimezone },
+    );
+  } catch {
+    return { ok: false, error: "Could not update email deadline reminder preference. Please try again." };
   }
-  return updateEmailReminderPreference(
-    supabase as unknown as ReminderPreferencesQueryClient,
-    uid,
-    enabled,
-    { currentTimezone },
-  );
 }

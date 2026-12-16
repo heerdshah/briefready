@@ -108,15 +108,22 @@ export default function AccountSettings({
     let cancelled = false;
     setPrefLoading(true);
     setPrefErr("");
-    getEmailReminderPreferenceCloud().then((res) => {
-      if (cancelled) return;
-      setPrefLoading(false);
-      if (!res.ok) {
-        setPrefErr(res.error);
-        return;
+    (async () => {
+      try {
+        const res = await getEmailReminderPreferenceCloud();
+        if (cancelled) return;
+        if (!res.ok) {
+          setPrefErr(res.error);
+          return;
+        }
+        setReminderPref(res.data);
+      } catch {
+        if (cancelled) return;
+        setPrefErr("Could not load email deadline reminder preference.");
+      } finally {
+        if (!cancelled) setPrefLoading(false);
       }
-      setReminderPref(res.data);
-    });
+    })();
     return () => {
       cancelled = true;
     };
@@ -127,43 +134,45 @@ export default function AccountSettings({
     const nextEnabled = !reminderPref.emailRemindersEnabled;
     setPrefErr("");
     setPrefSaving(true);
-    const res = await setEmailReminderPreferenceCloud(nextEnabled, reminderPref.timezone);
-    if (!res.ok) {
-      setPrefSaving(false);
-      setPrefErr(res.error);
-      return;
-    }
-    setReminderPref(res.data);
-
-    let activeBriefs = briefs;
-    if (activeBriefs === undefined || briefsLoading) {
-      const histRes = await fetchHistoryAndTrashCloud(user);
-      if (histRes.ok) {
-        activeBriefs = histRes.data.history;
-      } else {
-        setPrefSaving(false);
-        setPrefErr(
-          nextEnabled
-            ? "Preference saved, but existing briefs could not be loaded to schedule reminders right now."
-            : "Preference saved, but existing reminders could not be synced right now.",
-        );
+    try {
+      const res = await setEmailReminderPreferenceCloud(nextEnabled, reminderPref.timezone);
+      if (!res.ok) {
+        setPrefErr(res.error);
         return;
       }
-    }
+      setReminderPref(res.data);
 
-    resetBriefReminderSyncState();
-    const syncRes = await syncAllBriefRemindersCloud(activeBriefs, { force: true });
-    setPrefSaving(false);
-    if (!syncRes.ok) {
-      if (syncRes.code === "api_not_configured" && nextEnabled) {
-        setPrefErr("Preference saved, but reminder server URL (VITE_API_URL) is not configured.");
-      } else if (syncRes.code !== "api_not_configured") {
-        setPrefErr("Preference saved, but reminder scheduling could not sync right now. Try saving or reopening a brief later.");
+      let activeBriefs = briefs;
+      if (activeBriefs === undefined || briefsLoading) {
+        const histRes = await fetchHistoryAndTrashCloud(user);
+        if (!histRes.ok) {
+          setPrefErr(
+            nextEnabled
+              ? "Preference saved, but existing briefs could not be loaded to schedule reminders right now."
+              : "Preference saved, but existing reminders could not be synced right now.",
+          );
+          return;
+        }
+        activeBriefs = histRes.data.history;
       }
-      return;
-    }
 
-    notify(`Email deadline reminders turned ${res.data.emailRemindersEnabled ? "on" : "off"}`);
+      resetBriefReminderSyncState();
+      const syncRes = await syncAllBriefRemindersCloud(activeBriefs, { force: true });
+      if (!syncRes.ok) {
+        if (syncRes.code === "api_not_configured" && nextEnabled) {
+          setPrefErr("Preference saved, but reminder server URL (VITE_API_URL) is not configured.");
+        } else if (syncRes.code !== "api_not_configured") {
+          setPrefErr("Preference saved, but reminder scheduling could not sync right now. Try saving or reopening a brief later.");
+        }
+        return;
+      }
+
+      notify(`Email deadline reminders turned ${res.data.emailRemindersEnabled ? "on" : "off"}`);
+    } catch {
+      setPrefErr("Could not update email deadline reminder preference. Please try again.");
+    } finally {
+      setPrefSaving(false);
+    }
   };
 
   const [newName, setNewName] = useState("");
