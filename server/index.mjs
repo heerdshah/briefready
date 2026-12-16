@@ -18,6 +18,8 @@
  */
 import http from "node:http";
 import { fileURLToPath } from "node:url";
+import { AccountDeleteError, deleteSupabaseAccountByToken } from "./account.mjs";
+import { ReminderSyncError, syncRemindersForUser } from "./reminders.mjs";
 
 export const CORE_IDS = [
   "deliverable", "deadline", "meeting_schedule", "pages", "features", "budget", "pricing_inquiry",
@@ -319,14 +321,67 @@ function readBody(req) {
 }
 
 export function createApp(cfg) {
-  const cors = { "access-control-allow-origin": cfg.origin, "access-control-allow-methods": "POST, GET, OPTIONS", "access-control-allow-headers": "content-type" };
+  const cors = { "access-control-allow-origin": cfg.origin, "access-control-allow-methods": "POST, GET, DELETE, OPTIONS", "access-control-allow-headers": "content-type, authorization" };
   const send = (res, status, body) => { res.writeHead(status, { "content-type": "application/json", ...cors }); res.end(JSON.stringify(body)); };
 
   return http.createServer(async (req, res) => {
     const t0 = Date.now();
+    const reqPath = (req.url || "").split("?")[0];
     try {
       if (req.method === "OPTIONS") { res.writeHead(204, cors); return res.end(); }
-      if (req.method === "GET" && req.url === "/health") return send(res, 200, { ok: true, model: cfg.model, ai: Boolean(cfg.key) });
+      if (req.method === "GET" && reqPath === "/health") {
+        return send(res, 200, {
+          ok: true,
+          model: cfg.model,
+          ai: Boolean(cfg.key),
+          reminders: Boolean(cfg.supabaseUrl && cfg.serviceRoleKey),
+        });
+      }
+      if (req.method === "DELETE" && reqPath === "/api/account") {
+        const authHeader = typeof req.headers.authorization === "string" ? req.headers.authorization : "";
+        const match = authHeader.match(/^Bearer\s+(.+)$/i);
+        const token = match ? match[1].trim() : "";
+        try {
+          const out = await deleteSupabaseAccountByToken({
+            token,
+            cfg,
+            fetch: cfg.fetch,
+          });
+          return send(res, 200, out);
+        } catch (err) {
+          if (err instanceof AccountDeleteError) {
+            return send(res, err.status, { error: err.code, message: err.message });
+          }
+          return send(res, 502, { error: "account_deletion_failed", message: "Could not delete your account." });
+        }
+      }
+      if (req.method === "POST" && reqPath === "/api/reminders/sync") {
+        const authHeader = typeof req.headers.authorization === "string" ? req.headers.authorization : "";
+        const match = authHeader.match(/^Bearer\s+(.+)$/i);
+        const token = match ? match[1].trim() : "";
+        let body = {};
+        try {
+          const raw = await readBody(req);
+          body = raw.trim() ? JSON.parse(raw) : {};
+        } catch (e) {
+          return send(res, e.status === 413 ? 413 : 400, { error: e.status === 413 ? "payload_too_large" : "invalid_json" });
+        }
+        try {
+          const out = await syncRemindersForUser({
+            token,
+            taskIds: body?.taskIds,
+            cfg,
+            fetch: cfg.fetch,
+            now: cfg.now,
+          });
+          return send(res, 200, out);
+        } catch (err) {
+          if (err instanceof ReminderSyncError) {
+            return send(res, err.status, { error: err.code, message: err.message });
+          }
+          return send(res, 502, { error: "reminder_sync_failed", message: "Could not synchronize deadline reminders." });
+        }
+      }
       if (req.method === "POST" && req.url === "/api/interpret") {
         let body;
         try { body = JSON.parse(await readBody(req)); } catch (e) { return send(res, e.status === 413 ? 413 : 400, { error: e.status === 413 ? "payload_too_large" : "invalid_json" }); }
@@ -350,7 +405,7 @@ export function createApp(cfg) {
     } catch {
       return send(res, 502, { error: "upstream_failed" });
     } finally {
-      console.log(`${req.method} ${req.url} ${res.statusCode} ${Date.now() - t0}ms`); // never log bodies
+      console.log(`${req.method} ${reqPath} ${res.statusCode} ${Date.now() - t0}ms`); // never log bodies
     }
   });
 }
@@ -361,6 +416,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     model: process.env.ANTHROPIC_MODEL || "claude-sonnet-5-5",
     base: (process.env.ANTHROPIC_BASE_URL || "https://api.anthropic.com").replace(/\/$/, ""),
     origin: process.env.ALLOWED_ORIGIN || "*",
+    supabaseUrl: (process.env.SUPABASE_URL || "").trim(),
+    serviceRoleKey: (process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim(),
   };
   if (!cfg.key) console.warn("ANTHROPIC_API_KEY is not set: /api/interpret will answer 503 and the app falls back to its built-in rules.");
   const port = Number(process.env.PORT) || 8787;

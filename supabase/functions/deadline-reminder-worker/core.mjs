@@ -184,7 +184,7 @@ export function createReminderWorker(config, dependencies = {}) {
     } catch {
       throw operationError("auth_user_lookup_invalid_response");
     }
-    const email = data?.user?.email;
+    const email = data?.email ?? data?.user?.email;
     return typeof email === "string" && email.trim() ? email.trim() : null;
   };
   const getTaskTitle = async (taskId) => {

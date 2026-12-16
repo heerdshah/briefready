@@ -3,8 +3,21 @@
 The `deadline-reminder-worker` Supabase Edge Function claims due rows from
 `public.briefready_deadline_reminders`, looks up each owner's Auth email, sends
 through Resend, and writes the result back using the processing token. It does
-not create tasks or reminders; a later application/backend flow must create
-those rows and set `email_reminders_enabled` to `true` after the user opts in.
+not create tasks or reminders. The app creates and synchronizes them through
+the authenticated `/api/reminders/sync` route in `server/index.mjs`.
+
+Signed-in users can enable or disable email reminders in Account >
+Notifications. The preference is stored per user and defaults to disabled.
+The worker only claims due reminders for users who explicitly enable it.
+
+## Reminder synchronization server
+
+The app's `VITE_API_URL` must point to the running BriefReady server, which
+handles `/api/reminders/sync`. That server needs `SUPABASE_URL` and
+`SUPABASE_SERVICE_ROLE_KEY` in its server-only environment to synchronize
+reminder rows. Never expose the service-role key through a `VITE_*` variable.
+The synchronization route does not send email; the scheduled worker above
+handles delivery.
 
 ## Required secrets
 
@@ -117,12 +130,12 @@ left untouched.
 
 ## Local checks
 
-Run the dependency-free worker tests from the repository root:
+Run the dependency-free reminder backend tests from the repository root:
 
 ```text
-node --test supabase/functions/deadline-reminder-worker/core.test.mjs
+node --test supabase/functions/deadline-reminder-worker/core.test.mjs server/reminders.test.mjs
 ```
 
 These mock Supabase and Resend HTTP calls. They do not prove live Supabase
-permissions, Resend sender verification, or scheduled invocation; verify those
-in a controlled Supabase project after configuring its secrets.
+permissions, server deployment, Resend sender verification, or scheduled
+invocation; verify those in a controlled project after configuring its secrets.
