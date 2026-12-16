@@ -13,14 +13,13 @@ import {
   saveBriefCloud,
   setCurrentBriefCloud,
 } from "../../lib/cloudStorage";
-import { loadCurrent, newId, saveCurrent, titleOf, upsertHistory } from "../../lib/storage";
+import { loadCurrent, newId, saveCurrent, titleOf, upsertHistory, type HistoryItem } from "../../lib/storage";
 import {
   hasReminderSyncEndpoint,
   noteLoadedBriefDeadlines,
   resetBriefReminderSyncState,
   syncBriefReminderCloud,
 } from "../../lib/briefReminders";
-import { loadCurrent, newId, saveCurrent, titleOf, upsertHistory, type HistoryItem } from "../../lib/storage";
 import { DUR, EASE_SMOOTH, modalBackdropVariants, modalSurfaceVariants, tabContentVariants } from "../../lib/motion";
 import { AnimatedScore, SubtleNumber } from "./AnimatedNumber";
 import BriefPane from "./BriefPane";

@@ -20,7 +20,6 @@ import {
 } from "../../lib/briefReminders";
 import { fetchHistoryAndTrashCloud } from "../../lib/cloudStorage";
 import { DUR, EASE_SMOOTH } from "../../lib/motion";
-import { clearUserData, hasUserData, moveUserData } from "../../lib/storage";
 import { clearUserData, hasUserData, moveUserData, type HistoryItem } from "../../lib/storage";
 import { getTheme, setTheme, type Theme } from "../../lib/theme";
 import { BOX, FIELD, PILL, PILL_SOLID } from "./bits";

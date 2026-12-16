@@ -29,7 +29,6 @@ import {
 } from "../lib/storage";
 import AccountSettings from "./account/AccountSettings";
 import {
-  BOX, FIELD, IconClose, IconCopy, IconExport, IconPencil, IconRestore, IconSearch, IconStar, IconTrash, IconButton, IconBell, IconGear, IconHistory, IconSignOut, ConfirmDialog, PILL, PILL_SOLID, Toaster, type Toast,
   BOX, FIELD, IconClose, IconCopy, IconExport, IconPencil, IconRestore, IconSearch, IconStar, IconTrash, IconButton, IconBell, IconGear, IconHistory, IconSignOut, IconWrapped, ConfirmDialog, PILL, PILL_SOLID, Toaster, type Toast,
 } from "./account/bits";
 import type { Notice } from "../lib/deadlines";

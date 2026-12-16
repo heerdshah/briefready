@@ -1,14 +1,5 @@
 @import "tailwindcss";
 
-/* BOOTZY TM: drop BootzyTM.woff2 (and optionally .ttf) into /public/fonts/ */
-@font-face {
-  font-family: "Bootzy TM";
-  src: url("/fonts/BootzyTM.woff2") format("woff2"), url("/fonts/BootzyTM.ttf") format("truetype");
-  font-weight: 100 900;
-  font-style: normal;
-  font-display: swap;
-}
-
 :root {
   --br-cream: #f5f3ee;
   --br-ink: #141413;
@@ -27,7 +18,7 @@
   --br-on-ink: #ffffff;       /* text/icons sitting on an ink-coloured button */
   --br-nav-edge-rgb: 228, 224, 216;
 
-  --font-display: "Bootzy TM", "Plus Jakarta Sans", "Inter", sans-serif;
+  --font-display: "Plus Jakarta Sans", "Inter", sans-serif;
   --font-body: "Plus Jakarta Sans", "Inter", sans-serif;
 
   /* transitions.dev motion-token scale */

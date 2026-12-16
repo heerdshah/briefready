@@ -31,21 +31,6 @@ export type CloudResult<T = void> = T extends void
   ? { ok: true; warning?: string } | { ok: false; error: string }
   : { ok: true; data: T; warning?: string } | { ok: false; error: string };
 
-interface BriefRow {
-  id: string;
-  user_id: string;
-  local_id: string | null;
-  title: string;
-  done: boolean;
-  starred: boolean;
-  renamed: boolean;
-  session: Session;
-  message_times: Record<string, number> | null;
-  created_at: string;
-  updated_at: string;
-  deleted_at: string | null;
-}
-
 export interface MigrationSummary {
   migrated: number;
   matched: number;
