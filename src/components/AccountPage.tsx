@@ -455,7 +455,6 @@ export default function AccountPage({
   return (
     <div className="br-canvas flex min-h-screen flex-col">
       <Navbar onHome={onHome}>
-        <NavPills user={user} current="user" onBrief={onWorkspace} onUser={() => window.scrollTo({ top: 0, behavior: "smooth" })} alertCount={notices.length} onBell={() => { setTab("notifications"); window.scrollTo({ top: 0, behavior: "smooth" }); }} />
         <NavPills
           user={user}
           current="user"
