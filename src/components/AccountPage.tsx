@@ -22,20 +22,11 @@ import {
 } from "../lib/storage";
 import AccountSettings from "./account/AccountSettings";
 import {
-  BOX, FIELD, IconClose, IconCopy, IconExport, IconPencil, IconRestore, IconSearch, IconStar, IconTrash, IconButton, IconBell, IconGear, IconHistory, IconSignOut, IconTasks, ConfirmDialog, PILL, PILL_SOLID, Toaster, type Toast,
+  BOX, FIELD, IconClose, IconCopy, IconExport, IconPencil, IconRestore, IconSearch, IconStar, IconTrash, IconButton, IconBell, IconGear, IconHistory, IconSignOut, ConfirmDialog, PILL, PILL_SOLID, Toaster, type Toast,
 } from "./account/bits";
-import TaskManager from "./tasks/TaskManager";
-import { noticesFor, type Notice } from "../lib/deadlines";
-import { classifyTaskDeadline, detectBrowserTimeZone, formatDeadlineInZone } from "../lib/reminderMath";
-import {
-  loadReminderData,
-  saveReminderPreferences,
-  syncAllRemindersIfCloud,
-  toggleTaskComplete,
-  type BriefTask,
-  type ReminderPreferences,
-  type TaskReminder,
-} from "../lib/reminders";
+import type { Notice } from "../lib/deadlines";
+import { useDeadlineAlerts } from "../lib/useDeadlineAlerts";
+import DeadlineToasts from "./DeadlineToasts";
 import Footer from "./Footer";
 import Navbar, { NavPills } from "./Navbar";
 
@@ -43,7 +34,7 @@ const stamp = (t: number) =>
   new Date(t).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
 
 type Filter = "all" | "open" | "done" | "starred";
-type Tab = "history" | "tasks" | "trash" | "notifications" | "settings";
+type Tab = "history" | "trash" | "notifications" | "settings";
 type Sort = "updated" | "newest" | "oldest" | "status";
 
 const shortDate = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString(undefined, { day: "numeric", month: "short" });
@@ -92,13 +83,21 @@ const BADGE: Record<Notice["kind"], { label: string; cls: string }> = {
   overdue: { label: "Overdue", cls: "bg-[rgba(220,60,60,0.14)] text-[#c23a3a]" },
 };
 
-function NoticeCard({ n, onOpen, onDone }: { n: Notice; onOpen: () => void; onDone: () => void }) {
+function NoticeCard({
+  n,
+  onOpen,
+  onDone,
+}: {
+  n: Notice;
+  onOpen: () => void;
+  onDone: () => void;
+}) {
   const b = BADGE[n.kind];
   const heading =
-    n.kind === "overdue" ? "Overdue task"
-    : n.hoursLeft ? `Task due in ${n.hoursLeft} hour${n.hoursLeft === 1 ? "" : "s"}`
-    : n.kind === "urgent" ? "Task due today"
-    : "Task due tomorrow";
+    n.kind === "overdue" ? "Overdue brief deadline"
+    : n.hoursLeft ? `Deadline in ${n.hoursLeft} hour${n.hoursLeft === 1 ? "" : "s"}`
+    : n.kind === "urgent" ? "Brief deadline today"
+    : "Brief deadline tomorrow";
   const clientMessage = n.item.session.messages[0]?.text ?? n.item.title;
   return (
     <div>
@@ -138,19 +137,8 @@ export default function AccountPage({
   const [trash, setTrash] = useState<TrashItem[]>(() => (isCloud ? [] : listTrash(user)));
   const [cloudLoading, setCloudLoading] = useState<boolean>(() => isCloud);
   const [cloudError, setCloudError] = useState<string | null>(null);
-  const [tasks, setTasks] = useState<BriefTask[]>([]);
-  const [remindersByTask, setRemindersByTask] = useState<Record<string, TaskReminder>>({});
-  const [reminderPrefs, setReminderPrefs] = useState<ReminderPreferences>(() => ({
-    emailRemindersEnabled: false,
-    timezone: detectBrowserTimeZone(),
-    defaultTiming: "auto",
-    updatedAt: null,
-  }));
-  const [tasksLoading, setTasksLoading] = useState(true);
-  const [tasksError, setTasksError] = useState<string | null>(null);
-  const [reminderPreferenceSaving, setReminderPreferenceSaving] = useState(false);
   const [navigating, setNavigating] = useState(false);
-  const [tab, setTab] = useState<Tab>("history");
+  const [tab, setTab] = useState<Tab>(() => (window.location.hash.includes("notifications") ? "notifications" : "history"));
   const [filter, setFilter] = useState<Filter>("all");
   const [sort, setSort] = useState<Sort>("updated");
   const [query, setQuery] = useState("");
@@ -203,26 +191,6 @@ export default function AccountPage({
   }, [isCloud, say, user]);
 
   useEffect(() => {
-    let cancelled = false;
-    setTasksLoading(true);
-    setTasksError(null);
-    loadReminderData(user, authSource).then((res) => {
-      if (cancelled) return;
-      setTasksLoading(false);
-      if (!res.ok) {
-        setTasksError(res.error);
-        return;
-      }
-      setTasks(res.data.tasks);
-      setReminderPrefs(res.data.preferences);
-      setRemindersByTask(res.data.remindersByTask);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [authSource, user]);
-
-  useEffect(() => {
     if (!sortOpen) return;
     const close = () => setSortOpen(false);
     const esc = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
@@ -268,27 +236,6 @@ export default function AccountPage({
   const filtering = query.trim() !== "" || from !== "" || to !== "" || filter !== "all";
   const clearFilters = () => { setQuery(""); setFrom(""); setTo(""); setFilter("all"); setDateOpen(false); };
 
-  const handleEmailReminderToggle = async () => {
-    if (!isCloud || tasksLoading || tasksError || reminderPreferenceSaving) return;
-    setReminderPreferenceSaving(true);
-    const res = await saveReminderPreferences(user, authSource, {
-      emailRemindersEnabled: !reminderPrefs.emailRemindersEnabled,
-      timezone: reminderPrefs.timezone,
-      defaultTiming: reminderPrefs.defaultTiming,
-    });
-    setReminderPreferenceSaving(false);
-    if (!res.ok) {
-      say(res.error);
-      return;
-    }
-    setReminderPrefs(res.data.preferences);
-    if (res.data.remindersByTask) setRemindersByTask(res.data.remindersByTask);
-    say(
-      res.data.warning
-        ?? `Email deadline reminders turned ${res.data.preferences.emailRemindersEnabled ? "on" : "off"}.`,
-    );
-  };
-
   const openBrief = async (it: HistoryItem) => {
     if (!isCloud) { saveCurrent(user, it.id, it.session); onWorkspace(); return; }
     if (navigating) return;
@@ -325,7 +272,6 @@ export default function AccountPage({
     }
     setItems((prev) => prev.map((i) => (i.id === id ? res.data : i)));
     if (doneMessage) say(doneMessage);
-    if (!res.data.done) void syncAllRemindersIfCloud(authSource);
   };
 
   const handleToggleStar = async (id: string) => {
@@ -361,14 +307,6 @@ export default function AccountPage({
     setTrash((prev) => prev.filter((i) => i.id !== id));
     setItems((prev) => [res.data, ...prev.filter((i) => i.id !== id)]);
     say("Brief restored to History");
-    void syncAllRemindersIfCloud(authSource).then(() =>
-      loadReminderData(user, authSource).then((r) => {
-        if (r.ok) {
-          setTasks(r.data.tasks);
-          setRemindersByTask(r.data.remindersByTask);
-        }
-      }),
-    );
   };
 
   const handlePurge = async (id?: string) => {
@@ -438,22 +376,12 @@ export default function AccountPage({
     setItems((prev) => prev.map((i) => (i.id === id ? res.data : i)));
   };
 
-  const notices = useMemo(() => noticesFor(items), [items]);
-  const urgentTasks = useMemo(
-    () =>
-      tasks.filter((t) => {
-        const u = classifyTaskDeadline(t);
-        return u === "overdue" || u === "due_soon";
-      }),
-    [tasks],
-  );
-  const openTasksCount = useMemo(() => tasks.filter((t) => !t.completedAt).length, [tasks]);
+  const { notices, toasts, dismiss } = useDeadlineAlerts({ user, authSource, items });
 
   const sections: [Tab, string, JSX.Element, number?][] = [
     ["history", "History", <IconHistory key="h" />, items.length],
-    ["tasks", "Tasks", <IconTasks key="tk" />, openTasksCount],
     ["trash", "Recently deleted", <IconTrash key="t" />, trash.length],
-    ["notifications", "Notifications", <IconBell key="n" />, notices.length + urgentTasks.length],
+    ["notifications", "Notifications", <IconBell key="n" />, notices.length],
     ["settings", "Settings", <IconGear key="s" />],
   ];
 
@@ -474,7 +402,7 @@ export default function AccountPage({
   return (
     <div className="br-canvas flex min-h-screen flex-col">
       <Navbar onHome={onHome}>
-        <NavPills user={user} current="user" onBrief={onWorkspace} onUser={() => window.scrollTo({ top: 0, behavior: "smooth" })} />
+        <NavPills user={user} current="user" onBrief={onWorkspace} onUser={() => window.scrollTo({ top: 0, behavior: "smooth" })} alertCount={notices.length} onBell={() => { setTab("notifications"); window.scrollTo({ top: 0, behavior: "smooth" }); }} />
       </Navbar>
 
       <main className="mx-auto w-full max-w-[1360px] flex-1 px-5 pb-20 pt-8 sm:px-8 sm:pt-10 lg:grid lg:grid-cols-[240px_minmax(0,1fr)] lg:items-start lg:gap-8">
@@ -809,34 +737,6 @@ export default function AccountPage({
 
 </>
           )}
-          {tab === "tasks" && (
-<>
-        {/* ---------- Tasks & Deadlines box ---------- */}
-        <section className={BOX} aria-labelledby="tasks-h">
-          <h2 id="tasks-h" className="br-display text-[clamp(24px,3vw,32px)] font-bold">Tasks &amp; deadlines</h2>
-          <p className="mt-1.5 mb-5 text-[13.5px] text-[color:var(--br-ink)]/60">Create tasks tied to any brief, configure deadlines in your timezone, and track automated reminder emails.</p>
-
-          <TaskManager
-            user={user}
-            authSource={authSource}
-            tasks={tasks}
-            preferences={reminderPrefs}
-            remindersByTask={remindersByTask}
-            projects={items.map((i) => ({ id: i.id, title: i.title }))}
-            loading={tasksLoading}
-            error={tasksError}
-            onTasksChange={setTasks}
-            onRemindersChange={setRemindersByTask}
-            onOpenProject={(pid) => {
-              const hit = items.find((i) => i.id === pid);
-              if (hit) void openBrief(hit);
-            }}
-            onOpenSettings={() => setTab("settings")}
-            notify={say}
-          />
-        </section>
-</>
-          )}
           {tab === "trash" && (
 <>
         {/* ---------- Recently deleted box ---------- */}
@@ -904,117 +804,14 @@ export default function AccountPage({
         {/* ---------- Notifications box ---------- */}
         <section className={BOX} aria-labelledby="notif-h">
           <h2 id="notif-h" className="br-display text-[clamp(24px,3vw,32px)] font-bold">Notifications</h2>
-          <p className="mt-1.5 text-[13.5px] text-[color:var(--br-ink)]/60">Overdue or upcoming tasks and briefs due within a day. Completed items are left out.</p>
+          <p className="mt-1.5 text-[13.5px] text-[color:var(--br-ink)]/60">In-app notices from deadlines extracted from saved briefs.</p>
 
-          <div className="mt-5 flex items-center justify-between gap-4 rounded-2xl border border-[color:var(--br-line)] bg-[color:var(--br-cream)]/50 px-4 py-3.5">
-            <div className="min-w-0">
-              <p id="email-reminders-label" className="text-[15px] font-semibold">Email deadline reminders</p>
-              <p id="email-reminders-hint" className="mt-0.5 text-[13.5px] text-[color:var(--br-ink)]/60">
-                Get an email before deadlines for your saved tasks. You can turn this off anytime.
-              </p>
-              {tasksLoading && (
-                <p role="status" className="mt-1 text-[12.5px] text-[color:var(--br-ink)]/55">Loading preference…</p>
-              )}
-              {reminderPreferenceSaving && (
-                <p role="status" className="mt-1 text-[12.5px] text-[color:var(--br-ink)]/55">Saving preference…</p>
-              )}
-              {tasksError && (
-                <p role="alert" className="mt-1 text-[12.5px] text-[#b4501f]">{tasksError}</p>
-              )}
-              {!isCloud && (
-                <p className="mt-1 text-[12.5px] text-[color:var(--br-ink)]/55">Sign in to a cloud account to receive email reminders.</p>
-              )}
-            </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={reminderPrefs.emailRemindersEnabled}
-              aria-labelledby="email-reminders-label"
-              aria-describedby="email-reminders-hint"
-              disabled={!isCloud || tasksLoading || !!tasksError || reminderPreferenceSaving}
-              onClick={() => void handleEmailReminderToggle()}
-              className={`relative h-7 w-12 shrink-0 rounded-full transition-colors duration-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--br-orange)] disabled:cursor-not-allowed disabled:opacity-50 ${
-                reminderPrefs.emailRemindersEnabled ? "bg-[#f26430]" : "bg-[rgba(var(--br-ink-rgb),0.2)]"
-              }`}
-            >
-              <span className={`absolute left-0.5 top-0.5 h-6 w-6 rounded-full bg-white shadow transition-transform duration-300 ease-out ${reminderPrefs.emailRemindersEnabled ? "translate-x-5" : "translate-x-0"}`} />
-            </button>
-          </div>
-
-          {notices.length === 0 && urgentTasks.length === 0 ? (
+          {notices.length === 0 ? (
             <p className="mt-5 text-[15px] text-[color:var(--br-ink)]/55">Nothing needs attention right now.</p>
           ) : (
             <div className="mt-4 space-y-6">
-              {urgentTasks.length > 0 && (
-                <div>
-                  <div className="mb-2 flex items-center justify-between gap-2">
-                    <p className="text-[12px] font-bold tracking-[0.12em] text-[color:var(--br-ink)]/55">TASK DEADLINES</p>
-                    <button type="button" onClick={() => setTab("tasks")} className="text-[13px] font-semibold text-[color:var(--br-orange)] underline underline-offset-4">
-                      Manage tasks
-                    </button>
-                  </div>
-                  <ul>
-                    <AnimatePresence initial={false}>
-                      {urgentTasks.map((t) => {
-                        const urgency = classifyTaskDeadline(t);
-                        const tz = t.timezone || reminderPrefs.timezone;
-                        const brief = items.find((i) => i.id === t.projectId);
-                        return (
-                          <motion.li
-                            key={`task-notice-${t.id}`}
-                            layout
-                            initial={{ opacity: 0, y: 6 }}
-                            animate={{ opacity: 1, y: 0 }}
-                            exit={{ opacity: 0, height: 0 }}
-                            transition={{ duration: DUR.fast, ease: EASE_SMOOTH }}
-                            className="border-t border-[color:var(--br-line)] py-4"
-                          >
-                            <div className="flex items-start justify-between gap-3">
-                              <p className="min-w-0 text-[16px] font-bold">{t.title}</p>
-                              <span className={`shrink-0 rounded-full px-3 py-0.5 text-[12.5px] font-bold ${urgency === "overdue" ? BADGE.overdue.cls : BADGE.urgent.cls}`}>
-                                {urgency === "overdue" ? "Overdue" : "Due soon"}
-                              </span>
-                            </div>
-                            <p className="mt-1 text-[14px] text-[color:var(--br-ink)]/70">
-                              Due {formatDeadlineInZone(t.deadlineAt, tz)} ({tz})
-                              {brief ? ` · ${brief.title}` : ""}
-                            </p>
-                            <div className="mt-2.5 flex flex-wrap items-center gap-x-6 gap-y-2">
-                              {brief && (
-                                <button type="button" onClick={() => openBrief(brief)} className="text-[14.5px] font-semibold text-[color:var(--br-orange)] underline decoration-transparent decoration-2 underline-offset-[5px] hover:decoration-[color:var(--br-orange)]">
-                                  Open in workspace
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                onClick={async () => {
-                                  const res = await toggleTaskComplete(user, authSource, t.id, true);
-                                  if (!res.ok) { say(res.error); return; }
-                                  setTasks((prev) => prev.map((x) => (x.id === t.id ? res.data.task : x)));
-                                  if (res.data.reminder) {
-                                    const rem = res.data.reminder;
-                                    setRemindersByTask((prev) => ({ ...prev, [rem.taskId]: rem }));
-                                  }
-                                  say("Task marked as complete");
-                                }}
-                                className="text-[14.5px] font-semibold text-[color:var(--br-violet-deep)] underline decoration-transparent decoration-2 underline-offset-[5px] hover:decoration-[color:var(--br-violet-deep)]"
-                              >
-                                Mark as complete
-                              </button>
-                            </div>
-                          </motion.li>
-                        );
-                      })}
-                    </AnimatePresence>
-                  </ul>
-                </div>
-              )}
-
               {notices.length > 0 && (
                 <div>
-                  {urgentTasks.length > 0 && (
-                    <p className="mb-2 text-[12px] font-bold tracking-[0.12em] text-[color:var(--br-ink)]/55">BRIEF DEADLINES</p>
-                  )}
                   <ul>
                     <AnimatePresence initial={false}>
                       {notices.map((n) => (
@@ -1027,7 +824,11 @@ export default function AccountPage({
                           transition={{ duration: DUR.fast, ease: EASE_SMOOTH }}
                           className="border-t border-[color:var(--br-line)] py-5"
                         >
-                          <NoticeCard n={n} onOpen={() => openBrief(n.item)} onDone={() => void handleToggleDone(n.id, "Marked as complete")} />
+                          <NoticeCard
+                            n={n}
+                            onOpen={() => openBrief(n.item)}
+                            onDone={() => void handleToggleDone(n.id, "Marked as complete")}
+                          />
                         </motion.li>
                       ))}
                     </AnimatePresence>
@@ -1045,11 +846,6 @@ export default function AccountPage({
         <AccountSettings
           user={user}
           authSource={authSource}
-          reminderPrefs={reminderPrefs}
-          onReminderPrefsChange={(nextPrefs, updatedReminders) => {
-            setReminderPrefs(nextPrefs);
-            if (updatedReminders) setRemindersByTask(updatedReminders);
-          }}
           onUserChanged={onUserChanged}
           onAccountDeleted={onAccountDeleted}
           notify={say}
@@ -1093,6 +889,7 @@ export default function AccountPage({
           if (res && !res.ok) say(res.error);
         }}
       />
+      <DeadlineToasts toasts={toasts} onDismiss={dismiss} onView={() => { setTab("notifications"); window.scrollTo({ top: 0, behavior: "smooth" }); }} />
       <Toaster toast={toast} onClose={() => setToast(null)} />
       <Footer />
     </div>

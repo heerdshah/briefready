@@ -158,21 +158,25 @@ export interface Vague { key: string; res: RegExp[]; why: string[]; ask: (q: str
 export const VAGUE: Vague[] = [
   {
     key: "look",
-    res: [/\b(?:ekdum\s+)?(?:modern|sleek|clean|premium|professional|stylish|attractive|beautiful|fancy|trendy|classy|elegant|stunning|mast|badiya|jhakaas)(?:\s+look)?\b/i],
+    res: [
+      /\b(?:ekdum\s+)?(?:modern|sleek|clean|premium|professional|stylish|attractive|beautiful|fancy|trendy|classy|elegant|stunning|mast|badiya|badhiya|jhakaas|zabardast|sundar|accha|achha)(?:\s+look)?\b/i,
+      /\bkuch\s+(?:simple|basic|clean|cool|nice|decent|modern|stylish|premium|minimal|sundar|accha|achha|badhiya|hatke|alag)(?:\s+sa)?\b/i,
+      /\b(?:simple|basic|clean|cool|nice|decent|minimal)\s+sa\b/i,
+    ],
     why: ["Specific"],
     ask: (q) => `You mentioned "${q}". What does that look like to you? Please share 2 or 3 sites you like.`,
     casual: (q) => `What does "${q}" mean for you? Any 2 or 3 sites you like?`,
   },
   {
     key: "deadline",
-    res: [/\b(?:jaldi(?:\s+chahiye)?|quickly|quick|fast|asap|urgent(?:ly)?|immediately|turant|fatafat|soon|rush)\b/i],
+    res: [/\b(?:jaldi(?:\s+se\s+jaldi)?(?:\s+chahiye)?|jald|quickly|quick|fast|asap|urgent(?:ly)?|immediately|turant|fatafat|soon|rush|kuch\s+din(?:\s+mein)?|thode\s+din|kabhi\s+bhi|abhi\s+chahiye)\b/i],
     why: ["Time-bound"],
     ask: (q) => `You mentioned "${q}". What is your target launch date?`,
     casual: (q) => `By "${q}", what date do you need it?`,
   },
   {
     key: "budget",
-    res: [/\b(?:budget\s+(?:kam|low|tight|limited)(?:\s+hai)?|(?:low|tight|limited|small)\s+budget|kam\s+budget|cheap(?:ly)?|affordable|sasta|economical|cost[- ]effective)\b/i],
+    res: [/\b(?:budget\s+(?:kam|low|tight|limited)(?:\s+hai)?|(?:low|tight|limited|small)\s+budget|kam\s+budget|cheap(?:ly)?|affordable|sasta|economical|cost[- ]effective|budget[- ]friendly|zyada\s+nahi|thoda\s+kam)\b/i],
     why: ["Specific", "Realistic"],
     ask: (q) => `You mentioned "${q}". What budget range do you have in mind?`,
     casual: (q) => `"${q}": what budget range are you thinking?`,

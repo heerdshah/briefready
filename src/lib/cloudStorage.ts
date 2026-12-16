@@ -19,8 +19,8 @@ export const isTrashExpired = (deletedAt: number, now: number = Date.now()): boo
   deletedAt <= now - TRASH_DAYS * DAY;
 
 export type CloudResult<T = void> = T extends void
-  ? { ok: true } | { ok: false; error: string }
-  : { ok: true; data: T } | { ok: false; error: string };
+  ? { ok: true; warning?: string } | { ok: false; error: string }
+  : { ok: true; data: T; warning?: string } | { ok: false; error: string };
 
 interface BriefRow {
   id: string;

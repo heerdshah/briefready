@@ -1,4 +1,7 @@
 -- Verification SQL for the deadline-reminder migration.
+-- This file validates the original task-based v1 migration only. After applying
+-- 20261216000000_brief_deadline_reminders.sql, use
+-- brief-deadline-reminders-verification.sql for the current brief-based schema.
 -- Catalog checks are read-only. The lease behavior test uses temporary
 -- transaction-scoped records and rolls all changes back.
 

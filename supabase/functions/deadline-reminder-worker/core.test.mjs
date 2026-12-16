@@ -13,8 +13,8 @@ const config = {
 
 const reminder = {
   id: "00000000-0000-4000-8000-000000000001",
-  task_id: "00000000-0000-4000-8000-000000000002",
-  project_id: "00000000-0000-4000-8000-000000000003",
+  brief_id: "00000000-0000-4000-8000-000000000002",
+  brief_title: "Finish the site",
   user_id: "00000000-0000-4000-8000-000000000004",
   processing_token: "00000000-0000-4000-8000-000000000005",
   attempt_count: 1,
@@ -58,17 +58,14 @@ test("a claimed reminder is sent and finalized with the matching token", async (
       const target = new URL(url);
       calls.push({ target, init, body: init.body ? JSON.parse(init.body) : null });
 
-      if (target.pathname.endsWith("/rpc/briefready_claim_due_reminders")) {
+      if (target.pathname.endsWith("/rpc/briefready_claim_due_brief_reminders")) {
         return jsonResponse([reminder]);
       }
-      if (target.pathname.endsWith("/rpc/briefready_renew_reminder_lease")) {
+      if (target.pathname.endsWith("/rpc/briefready_renew_brief_reminder_lease")) {
         return jsonResponse(true);
       }
       if (target.pathname.startsWith("/auth/v1/admin/users/")) {
         return jsonResponse({ id: reminder.user_id, email: "owner@example.test" });
-      }
-      if (target.pathname.endsWith("/rest/v1/briefready_tasks")) {
-        return jsonResponse([{ title: "Finish the site" }]);
       }
       if (target.hostname === "api.resend.com") {
         return jsonResponse({ id: "resend-message-id" });
@@ -118,18 +115,15 @@ test("a lost lease before delivery prevents the email side effect", async () => 
   const handler = createReminderWorker(config, {
     fetch: async (url) => {
       const target = new URL(url);
-      if (target.pathname.endsWith("/rpc/briefready_claim_due_reminders")) {
+      if (target.pathname.endsWith("/rpc/briefready_claim_due_brief_reminders")) {
         return jsonResponse([reminder]);
       }
-      if (target.pathname.endsWith("/rpc/briefready_renew_reminder_lease")) {
+      if (target.pathname.endsWith("/rpc/briefready_renew_brief_reminder_lease")) {
         renewalCount += 1;
         return jsonResponse(renewalCount === 1);
       }
       if (target.pathname.startsWith("/auth/v1/admin/users/")) {
         return jsonResponse({ user: { email: "owner@example.test" } });
-      }
-      if (target.pathname.endsWith("/rest/v1/briefready_tasks")) {
-        return jsonResponse([{ title: "Finish the site" }]);
       }
       if (target.hostname === "api.resend.com") resendCount += 1;
       throw new Error(`Unexpected request: ${target.href}`);
@@ -150,8 +144,8 @@ test("a recipient without an Auth email is marked skipped", async () => {
     fetch: async (url, init) => {
       const target = new URL(url);
       calls.push({ target, init, body: init.body ? JSON.parse(init.body) : null });
-      if (target.pathname.endsWith("/rpc/briefready_claim_due_reminders")) return jsonResponse([reminder]);
-      if (target.pathname.endsWith("/rpc/briefready_renew_reminder_lease")) return jsonResponse(true);
+      if (target.pathname.endsWith("/rpc/briefready_claim_due_brief_reminders")) return jsonResponse([reminder]);
+      if (target.pathname.endsWith("/rpc/briefready_renew_brief_reminder_lease")) return jsonResponse(true);
       if (target.pathname.startsWith("/auth/v1/admin/users/")) return jsonResponse({ id: reminder.user_id });
       if (init.method === "PATCH") return jsonResponse([{ id: reminder.id }]);
       throw new Error(`Unexpected request: ${target.href}`);
@@ -174,12 +168,11 @@ test("Resend failures persist a bounded retry without storing provider response 
     fetch: async (url, init) => {
       const target = new URL(url);
       calls.push({ target, init, body: init.body ? JSON.parse(init.body) : null });
-      if (target.pathname.endsWith("/rpc/briefready_claim_due_reminders")) return jsonResponse([reminder]);
-      if (target.pathname.endsWith("/rpc/briefready_renew_reminder_lease")) return jsonResponse(true);
+      if (target.pathname.endsWith("/rpc/briefready_claim_due_brief_reminders")) return jsonResponse([reminder]);
+      if (target.pathname.endsWith("/rpc/briefready_renew_brief_reminder_lease")) return jsonResponse(true);
       if (target.pathname.startsWith("/auth/v1/admin/users/")) {
         return jsonResponse({ id: reminder.user_id, email: "owner@example.test" });
       }
-      if (target.pathname.endsWith("/rest/v1/briefready_tasks")) return jsonResponse([{ title: "Finish the site" }]);
       if (target.hostname === "api.resend.com") {
         return jsonResponse({ message: "provider response must not be stored" }, 429);
       }

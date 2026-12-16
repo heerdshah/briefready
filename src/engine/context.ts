@@ -12,8 +12,10 @@ export interface TaskPlan {
 
 const MONTH = "january|february|march|april|may|june|july|august|september|october|november|december";
 const WEEKDAY = "monday|tuesday|wednesday|thursday|friday|saturday|sunday";
-const DATE_VALUE = `tomorrow|today|tonight|eod|end of (?:the )?(?:month|week|day|${MONTH})|(?:next|this|coming)\\s+(?:week|month|weekend|${WEEKDAY})|(?:\\d+|one|two|three|four|five|six|seven|eight|nine|ten|a)\\s*(?:hours?|days?|weeks?|months?|fortnight)|(?:${MONTH})\\s+\\d{1,2}(?:st|nd|rd|th)?(?:,?\\s+\\d{4})?|\\d{1,2}(?:st|nd|rd|th)?\\s+(?:${MONTH})(?:,?\\s+\\d{4})?|${WEEKDAY}`;
-const DATE_RE = new RegExp(`\\b(?:(?:by|before|on|within|in|till|until|due(?: on)?|from|starting(?: on| from)?|start(?:ing)? from)\\s+)?(?:the\\s+)?(?:${DATE_VALUE})\\b`, "gi");
+const CLOCK_VALUE = `(?:at\\s+)?(?:[01]?\\d|2[0-3])(?::[0-5]\\d)?\\s*(?:a\\.?m\\.?|p\\.?m\\.?|o['’]?clock)`;
+const DATE_VALUE = `tomorrow|today|tonight|eod|end of (?:the )?(?:month|week|day|${MONTH})|(?:next|this|coming)\\s+(?:week|month|weekend|${WEEKDAY})|(?:\\d+|one|two|three|four|five|six|seven|eight|nine|ten|a)\\s*(?:hours?|days?|weeks?|months?|fortnight)|(?:${MONTH})\\s+\\d{1,2}(?:st|nd|rd|th)?(?:,?\\s+\\d{4})?|\\d{1,2}(?:st|nd|rd|th)?\\s+(?:${MONTH})(?:,?\\s+\\d{4})?|${WEEKDAY}|${CLOCK_VALUE}`;
+const DATE_SUFFIX = `(?:today|tomorrow|tonight|${WEEKDAY}|(?:${MONTH})\\s+\\d{1,2}(?:st|nd|rd|th)?(?:,?\\s+\\d{4})?)`;
+const DATE_RE = new RegExp(`\\b(?:(?:by|before|on|within|in|till|until|due(?: on)?|from|starting(?: on| from)?|start(?:ing)? from)\\s+)?(?:the\\s+)?(?:${DATE_VALUE})(?:\\s+${CLOCK_VALUE})?(?:\\s+${DATE_SUFFIX})?\\b`, "gi");
 const COMPLETION = /\b(?:finish|complete|deliver|delivery|launch|go live|publish|ready|deadline|due|need it|need this|target date)\b/i;
 const START = /\b(?:start|starting|begin|beginning|kick\s*off|commence)\b/i;
 const ASSET_HANDOFF = /\b(?:send|share|provide|supply|email|upload|give)\b[^.!?;]{0,100}\b(?:logo|brand|reference|asset|file|footage|photo|image|content|material|source)\b/i;
@@ -200,7 +202,7 @@ export function taskPlan(text: string): TaskPlan {
   if (social) return { kind: "social", coreKeys: withBudget(["deliverable", "deadline", "features"]), overrides: SOCIAL_OVERRIDES, additions: /\bmonthly\s+(?:payment|fee|retainer)\b/i.test(text) ? [...SOCIAL_FIELDS, MONTHLY_FEE] : SOCIAL_FIELDS };
   if (/\b(?:website|web site|landing page|online store|e-?commerce|web app|mobile app|app|dashboard|portal)\b/i.test(text)) {
     const keys = withBudget(["deliverable", "deadline", "pages", "features", "look", "theme", "revisions"]);
-    if (/\b(?:copy|text|written content|product descriptions?)\b/i.test(text)) keys.push("copy");
+    if (/\b(?:copy|text|content(?!\s+management)|written content|product descriptions?)\b/i.test(text)) keys.push("copy");
     if (/\b(?:images?|photos?|photography|product shots?)\b/i.test(text)) keys.push("images");
     if (/\b(?:logo|brand kit|branding)\b/i.test(text)) keys.push("logo");
     if (/\b(?:domain|web address)\b/i.test(text)) keys.push("domain");

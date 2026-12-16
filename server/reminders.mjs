@@ -36,6 +36,34 @@ export function normalizePolicy(policy) {
   return VALID_POLICIES.has(policy) ? policy : null;
 }
 
+function validTiming(timing) {
+  return timing === "auto" || VALID_POLICIES.has(timing);
+}
+
+function localDayKey(date, timezone) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: timezone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+  const values = Object.fromEntries(parts.filter((part) => part.type !== "literal").map((part) => [part.type, part.value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
+export function resolveBriefReminderPolicy(deadlineIso, timing, timezone, nowMs = Date.now()) {
+  if (!validTiming(timing) || !isValidTimeZone(timezone)) return null;
+  if (timing !== "auto") return timing;
+  const deadlineMs = Date.parse(deadlineIso);
+  if (!Number.isFinite(deadlineMs)) return null;
+
+  const today = localDayKey(new Date(nowMs), timezone);
+  const [year, month, day] = today.split("-").map(Number);
+  const tomorrow = new Date(Date.UTC(year, month - 1, day + 1)).toISOString().slice(0, 10);
+  const dueDay = localDayKey(new Date(deadlineMs), timezone);
+  return dueDay <= tomorrow ? "today_or_tomorrow_2h" : "other_24h";
+}
+
 export function computeReminderAtIso(deadlineIso, policy, nowMs = Date.now()) {
   const validPolicy = normalizePolicy(policy);
   if (!validPolicy || typeof deadlineIso !== "string") return null;
@@ -366,6 +394,234 @@ export async function syncRemindersForUser({
     outQuery.set("task_id", `in.(${filterIds.join(",")})`);
   }
   const reminders = (await requestJson(`/rest/v1/briefready_deadline_reminders?${outQuery}`, {}, "reminders_out")) ?? [];
+
+  return { ok: true, scheduled, cancelled, reminders };
+}
+
+export async function syncBriefDeadlineRemindersForUser({
+  token,
+  briefIds,
+  briefDeadlines,
+  cfg,
+  fetch: fetcher = fetch,
+  now = () => Date.now(),
+}) {
+  const uid = await verifySupabaseUser(token, cfg, fetcher);
+  if (
+    !Array.isArray(briefIds) ||
+    briefIds.length > 100 ||
+    briefIds.some((id) => typeof id !== "string" || !UUID_RE.test(id))
+  ) {
+    throw new ReminderSyncError(400, "invalid_request", "Invalid brief ID list.");
+  }
+  if (!Array.isArray(briefDeadlines) || briefDeadlines.length > briefIds.length) {
+    throw new ReminderSyncError(400, "invalid_request", "Invalid brief deadline list.");
+  }
+  const scopedIds = [...new Set(briefIds)];
+  const scopedSet = new Set(scopedIds);
+  const targets = new Map();
+  for (const target of briefDeadlines) {
+    const deadlineMs = Date.parse(target?.deadlineAt ?? "");
+    if (
+      typeof target?.briefId !== "string" ||
+      !UUID_RE.test(target.briefId) ||
+      !scopedSet.has(target.briefId) ||
+      typeof target?.originalDeadline !== "string" ||
+      !target.originalDeadline.trim() ||
+      target.originalDeadline.length > 120 ||
+      !Number.isFinite(deadlineMs)
+    ) {
+      throw new ReminderSyncError(400, "invalid_request", "Invalid brief deadline.");
+    }
+    if (targets.has(target.briefId)) {
+      throw new ReminderSyncError(400, "invalid_request", "Duplicate brief deadline.");
+    }
+    targets.set(target.briefId, {
+      brief_id: target.briefId,
+      original_deadline: target.originalDeadline.trim(),
+      deadline_at: new Date(deadlineMs).toISOString(),
+    });
+  }
+
+  const base = cfg.supabaseUrl.replace(/\/+$/, "");
+  const headers = {
+    apikey: cfg.serviceRoleKey,
+    authorization: `Bearer ${cfg.serviceRoleKey}`,
+    "content-type": "application/json",
+  };
+  const requestJson = async (path, init = {}, label = "supabase") => {
+    let response;
+    try {
+      response = await fetcher(`${base}${path}`, {
+        ...init,
+        headers: { ...headers, ...(init.headers ?? {}) },
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+    } catch {
+      throw new ReminderSyncError(502, `${label}_unavailable`, "Could not reach database service.");
+    }
+    if (!response.ok) {
+      const err = new ReminderSyncError(502, `${label}_http_${response.status}`, "Database synchronization failed.");
+      err.httpStatus = response.status;
+      throw err;
+    }
+    const text = await response.text();
+    if (!text) return null;
+    try {
+      return JSON.parse(text);
+    } catch {
+      throw new ReminderSyncError(502, `${label}_invalid_response`, "Invalid database response.");
+    }
+  };
+
+  const prefQuery = new URLSearchParams({
+    user_id: `eq.${uid}`,
+    select: "user_id,email_reminders_enabled,timezone,default_timing",
+  });
+  const prefRows = await requestJson(`/rest/v1/briefready_reminder_preferences?${prefQuery}`, {}, "preferences");
+  const preferences = Array.isArray(prefRows) && prefRows[0]
+    ? prefRows[0]
+    : { user_id: uid, email_reminders_enabled: false, timezone: "UTC", default_timing: "auto" };
+  const timezone = isValidTimeZone(preferences.timezone) ? preferences.timezone.trim() : "UTC";
+
+  if (scopedIds.length === 0) return { ok: true, scheduled: 0, cancelled: 0, reminders: [] };
+  const ids = `in.(${scopedIds.join(",")})`;
+  const briefsQuery = new URLSearchParams({
+    user_id: `eq.${uid}`,
+    id: ids,
+    select: "id,title,done,deleted_at",
+  });
+  const briefs = (await requestJson(`/rest/v1/briefs?${briefsQuery}`, {}, "briefs")) ?? [];
+  const briefById = new Map(briefs.map((brief) => [brief.id, brief]));
+
+  const activeQuery = new URLSearchParams({
+    user_id: `eq.${uid}`,
+    brief_id: ids,
+    status: "in.(scheduled,processing,failed)",
+    select: "id,brief_id,brief_title,original_deadline,deadline_at,timezone,reminder_at,reminder_policy,status",
+  });
+  const activeRows = (await requestJson(
+    `/rest/v1/briefready_brief_deadline_reminders?${activeQuery}`,
+    {},
+    "brief_reminders",
+  )) ?? [];
+  const activeByBrief = new Map();
+  for (const row of activeRows) {
+    const rows = activeByBrief.get(row.brief_id) ?? [];
+    rows.push(row);
+    activeByBrief.set(row.brief_id, rows);
+  }
+
+  let scheduled = 0;
+  let cancelled = 0;
+  const nowMs = now();
+  const cancelRow = async (row, reason) => {
+    const patchQuery = new URLSearchParams({
+      id: `eq.${row.id}`,
+      user_id: `eq.${uid}`,
+      status: "in.(scheduled,processing,failed)",
+    });
+    const rows = await requestJson(
+      `/rest/v1/briefready_brief_deadline_reminders?${patchQuery}`,
+      {
+        method: "PATCH",
+        headers: { prefer: "return=representation" },
+        body: JSON.stringify({
+          status: "cancelled",
+          email_delivery_status: "cancelled",
+          processing_token: null,
+          processing_lease_until: null,
+          cancellation_reason: reason,
+        }),
+      },
+      "brief_reminder_cancel",
+    );
+    if (Array.isArray(rows) && rows.length > 0) cancelled += rows.length;
+  };
+
+  for (const briefId of scopedIds) {
+    const brief = briefById.get(briefId);
+    const target = targets.get(briefId);
+    const current = activeByBrief.get(briefId) ?? [];
+    const deadlineMs = Date.parse(target?.deadline_at ?? "");
+    const policy = target && preferences.email_reminders_enabled && brief && !brief.done && !brief.deleted_at &&
+      Number.isFinite(deadlineMs) && deadlineMs > nowMs
+      ? resolveBriefReminderPolicy(target.deadline_at, preferences.default_timing ?? "auto", timezone, nowMs)
+      : null;
+    const reminderAt = policy ? computeReminderAtIso(target.deadline_at, policy, nowMs) : null;
+    const desired = reminderAt && brief
+      ? {
+          ...target,
+          brief_id: briefId,
+          brief_title: String(brief.title ?? "Your brief").slice(0, 120),
+          user_id: uid,
+          timezone,
+          reminder_at: reminderAt,
+          reminder_policy: policy,
+        }
+      : null;
+
+    if (!desired) {
+      const reason = !preferences.email_reminders_enabled
+        ? "preferences_disabled"
+        : !brief
+          ? "brief_unavailable"
+          : brief.done
+            ? "brief_completed"
+            : brief.deleted_at
+              ? "brief_deleted"
+              : "deadline_not_schedulable";
+      for (const row of current) await cancelRow(row, reason);
+      continue;
+    }
+
+    const matching = current.find((row) =>
+      row.status === "scheduled" &&
+      row.brief_title === desired.brief_title &&
+      row.original_deadline === desired.original_deadline &&
+      row.timezone === desired.timezone &&
+      row.reminder_policy === desired.reminder_policy &&
+      sameInstant(row.deadline_at, desired.deadline_at) &&
+      ((Date.parse(row.reminder_at) <= nowMs && Date.parse(desired.reminder_at) <= nowMs) ||
+        sameInstant(row.reminder_at, desired.reminder_at)),
+    );
+    if (matching) {
+      for (const row of current) if (row.id !== matching.id) await cancelRow(row, "superseded");
+      continue;
+    }
+
+    for (const row of current) await cancelRow(row, "rescheduled");
+    try {
+      await requestJson(
+        "/rest/v1/briefready_brief_deadline_reminders",
+        {
+          method: "POST",
+          headers: { prefer: "return=representation" },
+          body: JSON.stringify({
+            ...desired,
+            status: "scheduled",
+            email_delivery_status: "pending",
+          }),
+        },
+        "brief_reminder_insert",
+      );
+      scheduled += 1;
+    } catch (error) {
+      if (error?.httpStatus !== 409) throw error;
+    }
+  }
+
+  const outQuery = new URLSearchParams({
+    user_id: `eq.${uid}`,
+    brief_id: ids,
+    select: "id,brief_id,brief_title,original_deadline,deadline_at,timezone,reminder_at,reminder_policy,status,email_delivery_status,attempt_count,last_attempted_at,sent_at,next_attempt_at,cancellation_reason,created_at,updated_at",
+    order: "created_at.desc",
+  });
+  const reminders = (await requestJson(
+    `/rest/v1/briefready_brief_deadline_reminders?${outQuery}`,
+    {},
+    "brief_reminders_out",
+  )) ?? [];
 
   return { ok: true, scheduled, cancelled, reminders };
 }

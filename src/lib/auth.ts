@@ -3,7 +3,6 @@
  * Legacy local accounts live in this browser's localStorage until login/session/account settings are migrated.
  */
 import { clearCloudUserCache, flushCloudSaves } from "./cloudStorage";
-import { clearUserReminderTimingPref } from "./reminders";
 import { clearUserData } from "./storage";
 import { supabase } from "./supabase";
 
@@ -478,7 +477,6 @@ export async function deleteSupabaseAccount(username: string, password: string):
     // Only clear per-user cached state AFTER backend confirms deletion.
     clearUserData(username);
     clearCloudUserCache(verifiedUid, username);
-    clearUserReminderTimingPref(verifiedUid);
     setCurrent(null);
 
     try {

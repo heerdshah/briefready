@@ -12,7 +12,8 @@ import {
   type AuthSource,
   type SignOutResult,
 } from "./lib/auth";
-import { supabase } from "./lib/supabase";
+import VerificationDialog from "./components/VerificationDialog";
+import { supabase, verificationOutcome, type VerificationOutcome } from "./lib/supabase";
 
 type View = "home" | "workspace" | "account";
 const read = (): View => {
@@ -27,7 +28,9 @@ export default function App() {
   const [seed, setSeed] = useState("");
   const [pending, setPending] = useState("");   // a pasted message waiting for the visitor to sign in
   const [authFocus, setAuthFocus] = useState(0); // bumps whenever something sends the visitor to the sign-in box
+  const [verification, setVerification] = useState<VerificationOutcome | null>(verificationOutcome);
   const user = auth?.user ?? null;
+  const prefillEmail = verificationOutcome?.status === "verified" ? verificationOutcome.email : "";
 
   useEffect(() => {
     const on = () => { setView(read()); window.scrollTo(0, 0); };
@@ -134,6 +137,11 @@ export default function App() {
     if (window.location.hash.startsWith("#/workspace")) window.scrollTo({ top: 0, behavior: "smooth" });
     else window.location.hash = "#/workspace";
   }, []);
+  const closeVerification = useCallback(() => setVerification(null), []);
+  const continueToSignIn = useCallback(() => {
+    setVerification(null);
+    setAuthFocus((n) => n + 1); // opens the sign-in box
+  }, []);
   const toAccount = useCallback(() => { window.location.hash = "#/account"; }, []);
 
   if (!authReady) {
@@ -170,8 +178,9 @@ export default function App() {
           onAccount={toAccount}
         />
       ) : (
-        <Landing onEnter={open} onAuthed={authed} authFocus={authFocus} />
+        <Landing onEnter={open} onAuthed={authed} authFocus={authFocus} prefillEmail={prefillEmail} />
       )}
+      <VerificationDialog outcome={verification} onContinue={continueToSignIn} onClose={closeVerification} />
     </MotionConfig>
   );
 }

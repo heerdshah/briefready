@@ -2,6 +2,7 @@ import { analyze, applyPrefs, extraField, extractCore, feasibility, hiddenFor, n
 import { fromAi, type AiFinding } from "./ai";
 import { contextHits, deadlineFromContext, hasDatePhrase, preferenceTarget, taskPlan } from "./context";
 import { CORE, EXTRA } from "./lexicon";
+import { applyHinglish } from "./hinglish";
 import { PREF_KEYS, extractOther, extractPrefs, extractWording, mergePrefs, prefValue, sepFor } from "./prefs";
 import { redact } from "./redact";
 import { maskQuoted } from "./text";
@@ -50,7 +51,7 @@ function prepareReconcileContext(s: Session, reply: string, ai: AiFinding[]) {
 
 function extractStatements(s: Session, clean: string, reply: string, q: ReturnType<typeof maskQuoted>, msgId: string, aiR: ReturnType<typeof fromAi>) {
   const taskHits = contextHits(clean, msgId, taskPlan(s.messages[0]?.text ?? ""));
-  const hits: Record<string, Hit> = { ...aiR.hits, ...extractCore(clean, msgId), ...taskHits };
+  let hits: Record<string, Hit> = { ...aiR.hits, ...extractCore(clean, msgId), ...taskHits };
   if (hasDatePhrase(clean)) {
     const deadline = deadlineFromContext(clean, msgId);
     if (deadline) hits.deadline = deadline;
@@ -58,6 +59,7 @@ function extractStatements(s: Session, clean: string, reply: string, q: ReturnTy
   }
   if (!taskHits.deadline && /\b(?:every|each)\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i.test(clean)) delete hits.deadline;
   if (taskHits.monthly_fee && !/\bbudget\b/i.test(clean)) delete hits.budget;
+  hits = applyHinglish(hits, clean, msgId).hits; // Hinglish facts in; hedged ("shayad ...") replies never promote a field
   const prefs = mergePrefs(extractPrefs(clean, msgId), extractWording(reply, q, msgId), aiR.prefs);
   return { hits, prefs };
 }

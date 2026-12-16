@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createApp } from "./index.mjs";
-import { computeReminderAtIso, desiredReminderForTask, isValidTimeZone, syncRemindersForUser } from "./reminders.mjs";
+import {
+  computeReminderAtIso,
+  desiredReminderForTask,
+  isValidTimeZone,
+  resolveBriefReminderPolicy,
+  syncBriefDeadlineRemindersForUser,
+  syncRemindersForUser,
+} from "./reminders.mjs";
 
 const UID = "11111111-1111-4111-8111-111111111111";
 const PROJECT_ID = "22222222-2222-4222-8222-222222222222";
@@ -43,6 +50,78 @@ test("isValidTimeZone accepts IANA zones and rejects invalid values", () => {
   assert.equal(isValidTimeZone("Asia/Kolkata"), true);
   assert.equal(isValidTimeZone("America/New_York"), true);
   assert.equal(isValidTimeZone("Mars/Olympus_Mons"), false);
+});
+
+test("brief deadline automatic timing is timezone-aware and uses the selected timing", () => {
+  assert.equal(
+    resolveBriefReminderPolicy("2026-12-15T11:00:00.000Z", "auto", "Asia/Kolkata", NOW),
+    "today_or_tomorrow_2h",
+  );
+  assert.equal(
+    resolveBriefReminderPolicy("2026-12-17T18:00:00.000Z", "auto", "Asia/Kolkata", NOW),
+    "other_24h",
+  );
+  assert.equal(
+    resolveBriefReminderPolicy("2026-12-17T18:00:00.000Z", "today_or_tomorrow_2h", "Asia/Kolkata", NOW),
+    "today_or_tomorrow_2h",
+  );
+});
+
+test("sync schedules brief-derived deadlines immediately inside the two-hour window", async () => {
+  const state = {
+    preferences: [{
+      user_id: UID,
+      email_reminders_enabled: true,
+      timezone: "Asia/Kolkata",
+      default_timing: "auto",
+    }],
+    briefs: [{ id: PROJECT_ID, title: "Agency landing page", done: false, deleted_at: null }],
+    reminders: [],
+  };
+  let sequence = 0;
+  const mockFetch = async (url, init = {}) => {
+    const parsed = new URL(url);
+    const method = (init.method ?? "GET").toUpperCase();
+    if (parsed.pathname === "/auth/v1/user") {
+      return jsonRes({ user: { id: UID, user_metadata: { username: "najuk" } } });
+    }
+    if (parsed.pathname === "/rest/v1/briefready_reminder_preferences") return jsonRes(state.preferences);
+    if (parsed.pathname === "/rest/v1/briefs") return jsonRes(state.briefs);
+    if (parsed.pathname === "/rest/v1/briefready_brief_deadline_reminders") {
+      if (method === "GET") {
+        const status = parsed.searchParams.get("status");
+        if (status === "in.(scheduled,processing,failed)") {
+          return jsonRes(state.reminders.filter((row) => ["scheduled", "processing", "failed"].includes(row.status)));
+        }
+        return jsonRes(state.reminders);
+      }
+      if (method === "POST") {
+        const row = { id: `brief-rem-${++sequence}`, attempt_count: 0, ...JSON.parse(init.body) };
+        state.reminders.unshift(row);
+        return jsonRes([row], 201);
+      }
+      throw new Error(`Unexpected request: ${method} ${parsed.pathname}`);
+    }
+    throw new Error(`Unexpected request: ${method} ${parsed.pathname}`);
+  };
+
+  const result = await syncBriefDeadlineRemindersForUser({
+    token: "valid-jwt",
+    briefIds: [PROJECT_ID],
+    briefDeadlines: [{
+      briefId: PROJECT_ID,
+      originalDeadline: "in 1 hour",
+      deadlineAt: "2026-12-15T11:00:00.000Z",
+    }],
+    cfg: baseCfg,
+    fetch: mockFetch,
+    now: () => NOW,
+  });
+
+  assert.equal(result.scheduled, 1);
+  assert.equal(result.reminders[0].brief_title, "Agency landing page");
+  assert.equal(result.reminders[0].reminder_policy, "today_or_tomorrow_2h");
+  assert.equal(result.reminders[0].reminder_at, new Date(NOW).toISOString());
 });
 
 test("desiredReminderForTask respects enabled preferences, task status, and brief status", () => {
@@ -230,7 +309,7 @@ test("HTTP endpoint /api/reminders/sync enforces auth and never trusts client us
         return jsonRes({ user: { id: UID, user_metadata: { username: "najuk" } } });
       }
       if (u.pathname === "/rest/v1/briefready_reminder_preferences") {
-        return jsonRes([{ user_id: UID, email_reminders_enabled: false, timezone: "UTC" }]);
+        return jsonRes([{ user_id: UID, email_reminders_enabled: false, timezone: "UTC", default_timing: "auto" }]);
       }
       return jsonRes([]);
     },
@@ -254,7 +333,11 @@ test("HTTP endpoint /api/reminders/sync enforces auth and never trusts client us
     const ok = await fetch(`http://localhost:${port}/api/reminders/sync`, {
       method: "POST",
       headers: { authorization: "Bearer good-jwt", "content-type": "application/json" },
-      body: JSON.stringify({ user_id: "99999999-9999-4999-8999-999999999999", taskIds: [TASK_ID] }),
+      body: JSON.stringify({
+        user_id: "99999999-9999-4999-8999-999999999999",
+        briefIds: [],
+        briefDeadlines: [],
+      }),
     });
     assert.equal(ok.status, 200);
     const body = await ok.json();

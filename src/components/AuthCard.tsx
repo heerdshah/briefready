@@ -20,10 +20,10 @@ function Eye({ off }: { off: boolean }) {
 }
 
 /** Sign in / create account box. `focusKey` changes whenever something sends the visitor here (for example "Open workspace"). */
-export default function AuthCard({ onSuccess, focusKey }: { onSuccess: (user: string, source: AuthSource) => void; focusKey: number }) {
+export default function AuthCard({ onSuccess, focusKey, prefillEmail = "" }: { onSuccess: (user: string, source: AuthSource) => void; focusKey: number; prefillEmail?: string }) {
   const [mode, setMode] = useState<Mode>("signin");
   const [username, setUsername] = useState("");
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(prefillEmail);
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [show, setShow] = useState(false);
@@ -33,11 +33,13 @@ export default function AuthCard({ onSuccess, focusKey }: { onSuccess: (user: st
   const [pulse, setPulse] = useState(false);
   const userRef = useRef<HTMLInputElement>(null);
   const emailRef = useRef<HTMLInputElement>(null);
+  const passRef = useRef<HTMLInputElement>(null);
   const signup = mode === "signup";
 
   useEffect(() => {
     if (!focusKey) return;
-    (userRef.current ?? emailRef.current)?.focus({ preventScroll: true });
+    // Returning from the verification link: if the email is already filled in, go straight to the password.
+    (prefillEmail && !signup ? passRef.current : userRef.current ?? emailRef.current)?.focus({ preventScroll: true });
     setPulse(true);
     const id = setTimeout(() => setPulse(false), 1400);
     return () => clearTimeout(id);
@@ -226,6 +228,7 @@ export default function AuthCard({ onSuccess, focusKey }: { onSuccess: (user: st
           <div className="relative mt-2">
             <input
               id="br-pass"
+              ref={passRef}
               type={show ? "text" : "password"}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
