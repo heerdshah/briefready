@@ -2,6 +2,9 @@
  * Front-end-only accounts for the prototype, with Supabase Auth registration added incrementally.
  * Legacy local accounts live in this browser's localStorage until login/session/account settings are migrated.
  */
+import { clearCloudUserCache, flushCloudSaves } from "./cloudStorage";
+import { clearUserReminderTimingPref } from "./reminders";
+import { clearUserData } from "./storage";
 import { supabase } from "./supabase";
 
 const USERS = "briefready:users:v1";
@@ -392,4 +395,103 @@ export async function deleteAccount(username: string, password: string): Promise
   if (!writeUsers(users)) return { ok: false, error: "Could not delete. Browser storage is unavailable." };
   setCurrent(null);
   return { ok: true, user: rec.name };
+}
+
+/**
+ * Permanently deletes an authenticated Supabase account after password re-authentication
+ * via `DELETE /api/account`. Clears local per-user storage and local session ONLY after
+ * confirmed backend deletion.
+ */
+export async function deleteSupabaseAccount(username: string, password: string): Promise<AuthResult> {
+  if (!password) {
+    return { ok: false, error: "Enter your current password." };
+  }
+  if (RESERVED_DEMO_USERNAMES.has(username.trim().toLowerCase())) {
+    return { ok: false, error: "Demo accounts cannot delete a Supabase account." };
+  }
+
+  const apiBase = ((import.meta as unknown as { env?: { VITE_API_URL?: string } }).env?.VITE_API_URL ?? "")
+    .trim()
+    .replace(/\/+$/, "");
+  if (!apiBase) {
+    return { ok: false, error: "Secure account deletion requires VITE_API_URL to be configured." };
+  }
+
+  try {
+    const { data: sessionData, error: sessionErr } = await supabase.auth.getSession();
+    const email = sessionData.session?.user?.email;
+    const uid = sessionData.session?.user?.id;
+    if (sessionErr || !email || !uid) {
+      return { ok: false, error: "Your session has expired. Please sign in again." };
+    }
+
+    const { data: verifyData, error: verifyErr } = await supabase.auth.signInWithPassword({
+      email,
+      password,
+    });
+    if (verifyErr) {
+      const lower = verifyErr.message.toLowerCase();
+      if (lower.includes("rate limit") || lower.includes("too many requests")) {
+        return { ok: false, error: "Too many attempts. Please wait a moment and try again." };
+      }
+      return { ok: false, error: "Your current password is wrong." };
+    }
+
+    const accessToken = verifyData.session?.access_token;
+    const verifiedUid = verifyData.user?.id ?? uid;
+    if (!accessToken || !verifiedUid) {
+      return { ok: false, error: "Your session has expired. Please sign in again." };
+    }
+
+    await flushCloudSaves();
+
+    let res: Response;
+    try {
+      res = await fetch(`${apiBase}/api/account`, {
+        method: "DELETE",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+        signal: AbortSignal.timeout(15_000),
+      });
+    } catch {
+      return {
+        ok: false,
+        error: "Could not reach the account deletion server. Your account has not been deleted.",
+      };
+    }
+
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+      if (res.status === 401) {
+        return { ok: false, error: "Your session has expired. Please sign in again." };
+      }
+      if (res.status === 503) {
+        return { ok: false, error: body.message || "Account deletion is not configured on the backend server." };
+      }
+      return {
+        ok: false,
+        error: body.message || "Could not delete your account. Your account and saved briefs are unchanged.",
+      };
+    }
+
+    // Only clear per-user cached state AFTER backend confirms deletion.
+    clearUserData(username);
+    clearCloudUserCache(verifiedUid, username);
+    clearUserReminderTimingPref(verifiedUid);
+    setCurrent(null);
+
+    try {
+      await supabase.auth.signOut({ scope: "local" });
+    } catch {
+      /* remote session already deleted; caller still resets React auth state */
+    }
+
+    return { ok: true, user: username };
+  } catch {
+    return {
+      ok: false,
+      error: "Could not complete account deletion. Your account and saved briefs are unchanged.",
+    };
+  }
 }

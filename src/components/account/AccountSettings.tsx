@@ -6,6 +6,7 @@ import {
   changeSupabaseUsername,
   changeUsername,
   deleteAccount,
+  deleteSupabaseAccount,
   MIN_PASSWORD,
   USERNAME_RE,
   type AuthSource,
@@ -199,14 +200,24 @@ export default function AccountSettings({
 
   const submitDelete = async (e: FormEvent) => {
     e.preventDefault();
+    if (busy) return;
+    setErr("");
+    if (!pwForDelete) { setErr("Enter your current password."); return; }
+    if (!sure) { setErr("Tick the box to confirm."); return; }
+
+    setBusy(true);
     if (isSupabase) {
-      setErr("Secure account deletion requires a backend endpoint and is not available yet.");
+      const r = await deleteSupabaseAccount(user, pwForDelete);
+      setBusy(false);
+      setPwForDelete("");
+      if (!r.ok) { setErr(r.error); return; }
+      onAccountDeleted();
       return;
     }
-    if (!sure) { setErr("Tick the box to confirm."); return; }
-    setBusy(true); setErr("");
+
     const r = await deleteAccount(user, pwForDelete);
     setBusy(false);
+    setPwForDelete("");
     if (!r.ok) { setErr(r.error); return; }
     clearUserData(user);
     onAccountDeleted();
@@ -374,48 +385,40 @@ export default function AccountSettings({
           title="Delete account"
           hint={
             isSupabase
-              ? "Secure account deletion will be enabled in a later backend integration step."
+              ? "Permanently removes your account, profile, saved briefs, and deadline tasks across all devices."
               : "Permanently removes your account and every brief saved under it, including Recently deleted."
           }
           action={
-            isSupabase ? (
-              <span className="rounded-full border border-[color:var(--br-line)] px-4 py-1.5 text-[13px] font-semibold text-[color:var(--br-ink)]/55">
-                Unavailable yet
-              </span>
-            ) : (
-              <button
-                type="button"
-                onClick={() => toggle("delete")}
-                aria-expanded={panel === "delete"}
-                className="rounded-full border-2 border-[color:var(--br-amber)] px-5 py-2 text-[14px] font-semibold text-[color:var(--br-amber)] transition-colors hover:bg-[rgba(185,116,27,0.1)]"
-              >
-                {panel === "delete" ? "Cancel" : "Delete account"}
-              </button>
-            )
+            <button
+              type="button"
+              onClick={() => toggle("delete")}
+              aria-expanded={panel === "delete"}
+              className="rounded-full border-2 border-[color:var(--br-amber)] px-5 py-2 text-[14px] font-semibold text-[color:var(--br-amber)] transition-colors hover:bg-[rgba(185,116,27,0.1)]"
+            >
+              {panel === "delete" ? "Cancel" : "Delete account"}
+            </button>
           }
         >
-          {!isSupabase ? (
-            <Drawer open={panel === "delete"}>
-              <form onSubmit={submitDelete} className="grid max-w-[460px] gap-3.5">
-                <p className="text-[14px] leading-relaxed text-[color:var(--br-ink)]/75">This cannot be undone. Enter your password to confirm.</p>
-                <div><Label id="dp">Password</Label><input id="dp" type="password" className={FIELD} value={pwForDelete} onChange={(e) => setPwForDelete(e.target.value)} autoComplete="current-password" required /></div>
-                <label className="flex items-start gap-2.5 text-[14px]">
-                  <input type="checkbox" checked={sure} onChange={(e) => setSure(e.target.checked)} className="mt-1 h-4 w-4 accent-[color:var(--br-amber)]" />
-                  <span>I understand my account and all my briefs will be deleted permanently.</span>
-                </label>
-                <Err text={err} />
-                <div>
-                  <button type="submit" disabled={busy} className="rounded-full border-2 border-[color:var(--br-amber)] bg-[color:var(--br-amber)] px-5 py-2 text-[14px] font-semibold text-[color:var(--br-surface)] transition-transform hover:scale-[1.03] disabled:opacity-45">
-                    {busy ? "Deleting…" : "Delete my account"}
-                  </button>
-                </div>
-              </form>
-            </Drawer>
-          ) : (
-            <p className="mt-2.5 max-w-[60ch] text-[13px] leading-relaxed text-[color:var(--br-ink)]/55">
-              Deleting a Supabase Auth account requires a verified backend endpoint and cannot be run safely from the browser. Your account and saved briefs are unchanged.
-            </p>
-          )}
+          <Drawer open={panel === "delete"}>
+            <form onSubmit={submitDelete} className="grid max-w-[460px] gap-3.5" noValidate>
+              <p className="text-[14px] leading-relaxed text-[color:var(--br-ink)]/75">
+                {isSupabase
+                  ? "This permanently deletes your account, profile, all saved briefs, Recently deleted items, and deadline tasks. This action cannot be undone. Re-enter your current password to confirm."
+                  : "This cannot be undone. Enter your password to confirm."}
+              </p>
+              <div><Label id="dp">Current password</Label><input id="dp" type="password" className={FIELD} value={pwForDelete} onChange={(e) => setPwForDelete(e.target.value)} autoComplete="current-password" required /></div>
+              <label className="flex items-start gap-2.5 text-[14px]">
+                <input type="checkbox" checked={sure} onChange={(e) => setSure(e.target.checked)} className="mt-1 h-4 w-4 accent-[color:var(--br-amber)]" />
+                <span>I understand my account and all my briefs will be deleted permanently.</span>
+              </label>
+              <Err text={err} />
+              <div>
+                <button type="submit" disabled={busy} className="rounded-full border-2 border-[color:var(--br-amber)] bg-[color:var(--br-amber)] px-5 py-2 text-[14px] font-semibold text-[color:var(--br-surface)] transition-transform hover:scale-[1.03] disabled:opacity-45">
+                  {busy ? "Deleting…" : "Delete my account"}
+                </button>
+              </div>
+            </form>
+          </Drawer>
         </Row>
       </div>
     </section>

@@ -122,6 +122,7 @@ export default function AccountPage({
   onHome,
   onWorkspace,
   onSignOut,
+  onAccountDeleted,
   onUserChanged,
 }: {
   user: string;
@@ -129,6 +130,7 @@ export default function AccountPage({
   onHome: () => void;
   onWorkspace: () => void;
   onSignOut: () => Promise<SignOutResult> | void;
+  onAccountDeleted: () => void;
   onUserChanged: (name: string) => void;
 }) {
   const isCloud = authSource === "supabase";
@@ -1049,7 +1051,7 @@ export default function AccountPage({
             if (updatedReminders) setRemindersByTask(updatedReminders);
           }}
           onUserChanged={onUserChanged}
-          onAccountDeleted={onSignOut}
+          onAccountDeleted={onAccountDeleted}
           notify={say}
         />
 </>

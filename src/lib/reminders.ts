@@ -755,3 +755,14 @@ export async function syncAllRemindersIfCloud(authSource: AuthSource): Promise<v
   if (!auth.ok) return;
   await syncRemindersViaServer(auth.data.token);
 }
+
+/** Clears only the deleted user's local reminder timing preference key. */
+export function clearUserReminderTimingPref(uid: string): void {
+  const cleanUid = uid.trim();
+  if (!cleanUid) return;
+  try {
+    localStorage.removeItem(`${TIMING_PREF_PREFIX}:${cleanUid}`);
+  } catch {
+    /* ignore */
+  }
+}
