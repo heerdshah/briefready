@@ -151,7 +151,7 @@ const IconSun = () => (
 
 /** Signed-in navigation: a pill with Brief (main workspace) and User (account page), plus the avatar circle.
  *  The black pill slides from the previous page's item to the current one, so changing page feels continuous. */
-export function NavPills({ user, current, onBrief, onUser }: { user: string; current: "brief" | "user"; onBrief: () => void; onUser: () => void }) {
+export function NavPills({ user, current, onBrief, onUser, alertCount = 0, onBell }: { user: string; current: "brief" | "user"; onBrief: () => void; onUser: () => void; alertCount?: number; onBell?: () => void }) {
   const refs = useRef<Record<string, HTMLButtonElement | null>>({});
   const [shown, setShown] = useState<"brief" | "user">(lastNav ?? current);
   const [box, setBox] = useState<{ x: number; w: number } | null>(null);
@@ -205,6 +205,21 @@ export function NavPills({ user, current, onBrief, onUser }: { user: string; cur
         {item("brief", "Brief", <IconDoc />, onBrief)}
         {item("user", "User", <IconSun />, onUser)}
       </div>
+      {onBell && (
+        <button
+          type="button"
+          onClick={onBell}
+          aria-label={alertCount ? `Notifications, ${alertCount} need attention` : "Notifications"}
+          className="relative grid h-8 w-8 place-items-center rounded-full border border-[color:var(--br-line)] bg-[color:var(--br-surface)] transition-colors hover:bg-[rgba(var(--br-ink-rgb),0.06)] sm:h-9 sm:w-9"
+        >
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <path d="M6 16V11a6 6 0 1112 0v5l1.6 2H4.4L6 16zM10 20.5a2 2 0 004 0" />
+          </svg>
+          {alertCount > 0 && (
+            <span className="absolute -right-1 -top-1 grid h-[17px] min-w-[17px] place-items-center rounded-full bg-[#dc3c3c] px-1 text-[10.5px] font-bold leading-none text-white">{alertCount > 9 ? "9+" : alertCount}</span>
+          )}
+        </button>
+      )}
       <motion.button
         type="button"
         onClick={onUser}

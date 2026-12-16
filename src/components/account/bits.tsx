@@ -22,7 +22,6 @@ export const IconHistory = svg(<><path d="M3.5 12a8.5 8.5 0 108.5-8.5A8.7 8.7 0 
 export const IconActivity = svg(<path d="M3 12h4l2.5-7 5 14L17 12h4" />);
 export const IconGear = svg(<><circle cx="12" cy="12" r="3" /><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7" /></>);
 export const IconBell = svg(<path d="M6 16V11a6 6 0 1112 0v5l1.6 2H4.4L6 16zM10 20.5a2 2 0 004 0" />);
-export const IconTasks = svg(<><rect x="4" y="4" width="16" height="16" rx="3" /><path d="M8.5 12l2.2 2.2 4.8-5" /></>);
 export const IconSignOut = svg(<path d="M10 4H6a2 2 0 00-2 2v12a2 2 0 002 2h4M15 8l4 4-4 4M19 12H9" />);
 export const IconClose = svg(<path d="M6 6l12 12M18 6L6 18" />);
 

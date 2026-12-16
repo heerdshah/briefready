@@ -135,7 +135,7 @@ export function createReminderWorker(config, dependencies = {}) {
     name,
   );
   const renewLease = async (reminder) => {
-    const result = await callRpc("briefready_renew_reminder_lease", {
+    const result = await callRpc("briefready_renew_brief_reminder_lease", {
       p_reminder_id: reminder.id,
       p_processing_token: reminder.processing_token,
     });
@@ -148,7 +148,7 @@ export function createReminderWorker(config, dependencies = {}) {
       processing_token: `eq.${reminder.processing_token}`,
     });
     const response = await request(
-      `${supabaseBase}/rest/v1/briefready_deadline_reminders?${query}`,
+      `${supabaseBase}/rest/v1/briefready_brief_deadline_reminders?${query}`,
       {
         method: "PATCH",
         headers: {
@@ -187,30 +187,19 @@ export function createReminderWorker(config, dependencies = {}) {
     const email = data?.email ?? data?.user?.email;
     return typeof email === "string" && email.trim() ? email.trim() : null;
   };
-  const getTaskTitle = async (taskId) => {
-    const query = new URLSearchParams({ id: `eq.${taskId}`, select: "title" });
-    const rows = await requestJson(
-      `${supabaseBase}/rest/v1/briefready_tasks?${query}`,
-      { method: "GET", headers: serviceHeaders() },
-      "task_lookup",
-    );
-    if (!Array.isArray(rows) || rows.length !== 1 || typeof rows[0]?.title !== "string") {
-      throw operationError("task_lookup_invalid_response");
-    }
-    return safeTitle(rows[0].title);
-  };
-  const sendEmail = async (reminder, recipient, taskTitle) => {
+  const sendEmail = async (reminder, recipient) => {
     const deadline = formatDeadline(reminder);
     const appUrl = validateAppUrl(config.appUrl);
     const workspaceUrl = `${appUrl}/#/workspace`;
+    const briefTitle = safeTitle(reminder.brief_title);
     const subject = "BriefReady deadline reminder";
     const text = [
-      `A deadline is coming up for ${taskTitle}.`,
+      `A deadline is coming up for ${briefTitle}.`,
       `Deadline: ${deadline} (${reminder.timezone}).`,
       `Open BriefReady: ${workspaceUrl}`,
     ].join("\n\n");
     const html = [
-      `<p>A deadline is coming up for <strong>${escapeHtml(taskTitle)}</strong>.</p>`,
+      `<p>A deadline is coming up for <strong>${escapeHtml(briefTitle)}</strong>.</p>`,
       `<p>Deadline: ${escapeHtml(deadline)} (${escapeHtml(reminder.timezone)}).</p>`,
       `<p><a href="${escapeHtml(workspaceUrl)}">Open BriefReady</a></p>`,
     ].join("");
@@ -262,7 +251,8 @@ export function createReminderWorker(config, dependencies = {}) {
     if (
       typeof reminder?.id !== "string" ||
       typeof reminder?.user_id !== "string" ||
-      typeof reminder?.task_id !== "string" ||
+      typeof reminder?.brief_id !== "string" ||
+      typeof reminder?.brief_title !== "string" ||
       typeof reminder?.processing_token !== "string" ||
       !Number.isInteger(reminder?.attempt_count) ||
       reminder.attempt_count < 1
@@ -275,10 +265,8 @@ export function createReminderWorker(config, dependencies = {}) {
     }
 
     let recipient;
-    let taskTitle;
     try {
       recipient = await getRecipientEmail(reminder.user_id);
-      if (recipient) taskTitle = await getTaskTitle(reminder.task_id);
     } catch (error) {
       const code = error instanceof WorkerOperationError ? error.code : "recipient_lookup_failed";
       return await markFailed(reminder, code);
@@ -290,7 +278,7 @@ export function createReminderWorker(config, dependencies = {}) {
     }
 
     try {
-      await sendEmail(reminder, recipient, taskTitle);
+      await sendEmail(reminder, recipient);
     } catch (error) {
       const code = error instanceof WorkerOperationError ? error.code : "email_delivery_failed";
       return await markFailed(reminder, code);
@@ -340,7 +328,7 @@ export function createReminderWorker(config, dependencies = {}) {
         throw operationError("invalid_sender");
       }
 
-      const claimed = await callRpc("briefready_claim_due_reminders", { p_limit: BATCH_SIZE });
+      const claimed = await callRpc("briefready_claim_due_brief_reminders", { p_limit: BATCH_SIZE });
       if (!Array.isArray(claimed)) throw operationError("claim_invalid_response");
 
       const results = [];

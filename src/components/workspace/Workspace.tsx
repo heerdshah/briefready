@@ -14,19 +14,6 @@ import {
   setCurrentBriefCloud,
 } from "../../lib/cloudStorage";
 import { loadCurrent, newId, saveCurrent, titleOf, upsertHistory } from "../../lib/storage";
-import { parseDeadline } from "../../lib/deadlines";
-import {
-  classifyTaskDeadline,
-  detectBrowserTimeZone,
-  utcIsoToLocalParts,
-} from "../../lib/reminderMath";
-import {
-  loadReminderData,
-  type BriefTask,
-  type ReminderPreferences,
-  type TaskReminder,
-} from "../../lib/reminders";
-import TaskManager from "../tasks/TaskManager";
 import { DUR, EASE_SMOOTH, modalBackdropVariants, modalSurfaceVariants, tabContentVariants } from "../../lib/motion";
 import { AnimatedScore, SubtleNumber } from "./AnimatedNumber";
 import BriefPane from "./BriefPane";
@@ -36,13 +23,15 @@ import FeasibilityPane from "./FeasibilityPane";
 import SourcePane from "./SourcePane";
 import Footer from "../Footer";
 import Navbar, { NavPills } from "../Navbar";
+import DeadlineToasts from "../DeadlineToasts";
+import { useDeadlineAlerts } from "../../lib/useDeadlineAlerts";
 import { useDraft } from "./MessageDraft";
 import ToolsPane from "./ToolsPane";
 import { Btn, ST, Tabs, Toast, type ToastData } from "./ui";
 
 const EMPTY: Session = { messages: [], fields: [], alerts: [], suggestions: [], masked: [] };
 
-type TabId = "brief" | "clarify" | "tools" | "feasibility" | "tasks" | "deliver";
+type TabId = "brief" | "clarify" | "tools" | "feasibility" | "deliver";
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const STAGES = ["Paste", "Protect", "Analyze", "Audit", "Prioritize", "Clarify", "Update", "Finalize"];
 
@@ -151,16 +140,6 @@ export default function Workspace({
   const [session, setSession] = useState<Session | null>(() => saved.current?.session ?? null);
   const [hydrating, setHydrating] = useState<boolean>(() => isCloud && !seed);
   const [cloudError, setCloudError] = useState<string | null>(null);
-  const [briefTasks, setBriefTasks] = useState<BriefTask[]>([]);
-  const [remindersByTask, setRemindersByTask] = useState<Record<string, TaskReminder>>({});
-  const [reminderPrefs, setReminderPrefs] = useState<ReminderPreferences>(() => ({
-    emailRemindersEnabled: false,
-    timezone: detectBrowserTimeZone(),
-    defaultTiming: "auto",
-    updatedAt: null,
-  }));
-  const [tasksLoading, setTasksLoading] = useState(false);
-  const [tasksError, setTasksError] = useState<string | null>(null);
   const [step, setStep] = useState<number | null>(null);
   const [replyStage, setReplyStage] = useState<ReconcileStage | null>(null);
   const [tab, setTab] = useState<TabId>("brief");
@@ -184,6 +163,8 @@ export default function Workspace({
   const briefMetaRef = useRef<{ title?: string; renamed: boolean }>({ renamed: false });
   const hydrationGenRef = useRef(0);
   const draft = useDraft(session);
+  const alerts = useDeadlineAlerts({ user, authSource, current: { id: activeBriefId, session } });
+  const openNotifications = useCallback(() => { window.location.hash = "#/account/notifications"; }, []);
 
   const showToast = useCallback((title: string, detail?: string, tone: ToastData["tone"] = "green") => {
     if (toastTimer.current) clearTimeout(toastTimer.current);
@@ -256,31 +237,6 @@ export default function Workspace({
       }
     });
   }, [isCloud, session, showToast, user]);
-
-  useEffect(() => {
-    if (!activeBriefId) {
-      setBriefTasks([]);
-      setRemindersByTask({});
-      return;
-    }
-    let cancelled = false;
-    setTasksLoading(true);
-    setTasksError(null);
-    loadReminderData(user, authSource, activeBriefId).then((res) => {
-      if (cancelled) return;
-      setTasksLoading(false);
-      if (!res.ok) {
-        setTasksError(res.error);
-        return;
-      }
-      setBriefTasks(res.data.tasks);
-      setReminderPrefs(res.data.preferences);
-      setRemindersByTask(res.data.remindersByTask);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [activeBriefId, authSource, user]);
 
   const triggerFlash = useCallback((ids: string[]) => {
     if (!ids.length) return;
@@ -418,18 +374,6 @@ export default function Workspace({
   const feas = session ? session.alerts.filter((a) => a.kind === "feasibility") : [];
   const feasSig = feas.map((a) => a.id).join(",");
   const feasDot = feas.length > 0 && seenFeas !== feasSig;
-  const urgentTaskDot = briefTasks.some((t) => {
-    const u = classifyTaskDeadline(t);
-    return u === "overdue" || u === "due_soon";
-  });
-  const suggestedTaskDeadline = (() => {
-    const field = session?.fields.find((f) => f.key === "deadline" && f.value);
-    if (!field?.value) return null;
-    const saidAt = (field.span && msgTimesRef.current[field.span.msgId]) || Date.now();
-    const parsed = parseDeadline(field.value, saidAt);
-    const parts = parsed ? utcIsoToLocalParts(parsed.toISOString(), reminderPrefs.timezone) : null;
-    return parts ? { ...parts, phrase: field.value } : null;
-  })();
   useEffect(() => {
     if (tab === "feasibility" && feasSig !== "") setSeenFeas(feasSig);
   }, [tab, feasSig]);
@@ -456,8 +400,9 @@ export default function Workspace({
       </AnimatePresence>
 
       <Navbar onHome={onHome}>
-        <NavPills user={user} current="brief" onBrief={session ? resetBrief : onHome} onUser={onAccount} />
+        <NavPills user={user} current="brief" onBrief={session ? resetBrief : onHome} onUser={onAccount} alertCount={alerts.notices.length} onBell={openNotifications} />
       </Navbar>
+      <DeadlineToasts toasts={alerts.toasts} onDismiss={alerts.dismiss} onView={openNotifications} />
 
       <div className="mx-auto grid w-full max-w-[1400px] gap-10 px-5 py-8 sm:px-8 lg:grid-cols-[minmax(300px,0.8fr)_1.4fr]">
         <motion.aside
@@ -595,7 +540,6 @@ export default function Workspace({
                     { id: "clarify", label: "Clarify" },
                     { id: "tools", label: "Scope tools" },
                     { id: "feasibility", label: "Feasibility", dot: feasDot },
-                    { id: "tasks", label: "Tasks", dot: urgentTaskDot },
                     { id: "deliver", label: "Deliver" },
                   ]}
                   value={tab}
@@ -643,34 +587,6 @@ export default function Workspace({
                     {tab === "feasibility" && (
                       <motion.div key="tab-feasibility" variants={tabContentVariants} initial="initial" animate="animate" exit="exit">
                         <FeasibilityPane alerts={feas} onDismiss={(id) => mut((s) => dismissAlert(s, id))} />
-                      </motion.div>
-                    )}
-                    {tab === "tasks" && activeBriefId && (
-                      <motion.div key="tab-tasks" variants={tabContentVariants} initial="initial" animate="animate" exit="exit">
-                        <TaskManager
-                          user={user}
-                          authSource={authSource}
-                          tasks={briefTasks}
-                          preferences={reminderPrefs}
-                          remindersByTask={remindersByTask}
-                          projects={[
-                            {
-                              id: activeBriefId,
-                              title:
-                                briefMetaRef.current.renamed && briefMetaRef.current.title
-                                  ? briefMetaRef.current.title
-                                  : titleOf(session),
-                            },
-                          ]}
-                          fixedProjectId={activeBriefId}
-                          suggestedDeadline={suggestedTaskDeadline}
-                          loading={tasksLoading}
-                          error={tasksError}
-                          onTasksChange={setBriefTasks}
-                          onRemindersChange={setRemindersByTask}
-                          onOpenSettings={onAccount}
-                          notify={(msg) => showToast(msg, undefined, "neutral")}
-                        />
                       </motion.div>
                     )}
                     {tab === "deliver" && (
