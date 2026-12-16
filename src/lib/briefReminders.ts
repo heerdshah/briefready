@@ -13,7 +13,7 @@ import { supabase } from "./supabase";
 export type { EmailReminderPreference, ReminderSyncResult };
 
 function getApiBase(): string {
-  return ((import.meta as unknown as { env?: { VITE_API_URL?: string } }).env?.VITE_API_URL ?? "")
+  return (import.meta.env.VITE_API_URL ?? "")
     .trim()
     .replace(/\/+$/, "");
 }
