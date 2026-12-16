@@ -30,8 +30,10 @@ export default function DeadlineGamePage({
   const headline =
     eligible === 0
       ? summary.missingCompletionTimestamp > 0
-        ? "Deadlines were spotted, without finish timestamps."
-        : "No deadline timing recorded this stretch."
+        ? "Deadlines were detected, without finish timestamps."
+        : summary.pending + summary.overdue > 0
+          ? "Your deadline clock is already running."
+          : "Not enough deadline data yet."
       : summary.onTimeRate === 100
         ? "Every deadline met, right on cue."
         : "Deadlines came and went. Here\u2019s how you did.";
@@ -39,8 +41,10 @@ export default function DeadlineGamePage({
   const supporting =
     eligible === 0
       ? summary.missingCompletionTimestamp > 0
-        ? `BriefReady extracted deadlines on ${summary.missingCompletionTimestamp} completed ${summary.missingCompletionTimestamp === 1 ? "brief" : "briefs"}, but completion timestamps aren\u2019t stored yet\u2014so on-time performance isn\u2019t estimated.`
-        : "None of your completed briefs in this period had both a detected deadline and a completion timestamp, so your on-time completion rate starts at 0%."
+        ? `${summary.missingCompletionTimestamp} completed ${summary.missingCompletionTimestamp === 1 ? "brief" : "briefs"} had a detected deadline, but completion times weren\u2019t recorded for older completions\u2014so no rate is estimated.`
+        : summary.pending + summary.overdue > 0
+          ? "There isn\u2019t any completed deadline timing data yet, though active briefs with detected deadlines are already being tracked below."
+          : "There isn\u2019t enough recorded completion and detected deadline data in this reporting period yet."
       : summary.completedLate === 0
         ? `All ${summary.completedOnTime} deadline-tracked ${summary.completedOnTime === 1 ? "brief" : "briefs"} finished on or before ${summary.completedOnTime === 1 ? "its" : "their"} due date.`
         : `Across ${eligible} completed ${eligible === 1 ? "brief" : "briefs"} with a detected deadline and completion timestamp, ${summary.completedOnTime} finished on time and ${summary.completedLate} wrapped up late.`;
@@ -96,19 +100,30 @@ export default function DeadlineGamePage({
             {supporting}
           </motion.p>
 
-          {/* Hero statistic: On-time completion rate */}
+          {/* Hero statistic: On-time completion rate (or honest empty state when no eligible completions) */}
           <motion.div {...reveal(0.24)} className="mt-9">
             <p className="text-[12px] font-bold uppercase tracking-[0.14em] text-[color:var(--br-ink)]/50">
               On-time completion rate
             </p>
-            <div className="mt-2 flex items-baseline gap-4">
-              <span className="br-display text-[clamp(52px,6.8vw,80px)] font-bold leading-none text-[color:var(--br-ink)]">
-                <AnimatedScore value={summary.onTimeRate} />
-              </span>
-              <span className="text-[15.5px] font-medium text-[color:var(--br-ink)]/65">
-                {eligible === 0 ? "of eligible briefs" : "finished before deadline"}
-              </span>
-            </div>
+            {eligible > 0 ? (
+              <div className="mt-2 flex items-baseline gap-4">
+                <span className="br-display text-[clamp(52px,6.8vw,80px)] font-bold leading-none text-[color:var(--br-ink)]">
+                  <AnimatedScore value={summary.onTimeRate} />
+                </span>
+                <span className="text-[15.5px] font-medium text-[color:var(--br-ink)]/65">
+                  finished before deadline
+                </span>
+              </div>
+            ) : (
+              <div className="mt-2 flex flex-wrap items-baseline gap-x-4 gap-y-1">
+                <span className="br-display text-[clamp(34px,4.5vw,48px)] font-bold leading-none text-[color:var(--br-ink)]/55">
+                  No rate yet
+                </span>
+                <span className="text-[14.5px] font-medium text-[color:var(--br-ink)]/55">
+                  needs a deadline &amp; completion time
+                </span>
+              </div>
+            )}
           </motion.div>
 
           {/* Supporting typographic breakdown */}
@@ -134,6 +149,34 @@ export default function DeadlineGamePage({
               <dd className="br-display mt-1.5 text-[34px] font-bold leading-none text-[color:var(--br-ink)]">
                 <AnimatedScore value={summary.completedLate} suffix="" />
               </dd>
+            </div>
+          </motion.dl>
+
+          {/* Supplementary incomplete deadline counts (excluded from on-time rate & chart) */}
+          <motion.dl
+            {...reveal(0.42)}
+            className="mt-6 flex flex-wrap items-center gap-x-8 gap-y-3 border-t border-[color:var(--br-line)]/70 pt-5"
+          >
+            <div className="flex items-baseline gap-2.5">
+              <dt className="flex items-center gap-2 text-[12.5px] font-semibold text-[color:var(--br-ink)]/60">
+                <span className="h-2 w-2 rounded-full bg-[color:var(--br-violet-deep)]" aria-hidden />
+                Pending
+              </dt>
+              <dd className="br-display text-[22px] font-bold leading-none text-[color:var(--br-ink)]">
+                <AnimatedScore value={summary.pending} suffix="" />
+              </dd>
+              <span className="text-[12px] text-[color:var(--br-ink)]/50">upcoming</span>
+            </div>
+
+            <div className="flex items-baseline gap-2.5">
+              <dt className="flex items-center gap-2 text-[12.5px] font-semibold text-[color:var(--br-ink)]/60">
+                <span className="h-2 w-2 rounded-full bg-[color:var(--br-coral)]" aria-hidden />
+                Overdue
+              </dt>
+              <dd className="br-display text-[22px] font-bold leading-none text-[color:var(--br-ink)]">
+                <AnimatedScore value={summary.overdue} suffix="" />
+              </dd>
+              <span className="text-[12px] text-[color:var(--br-ink)]/50">past deadline</span>
             </div>
           </motion.dl>
         </div>

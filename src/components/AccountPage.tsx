@@ -258,22 +258,42 @@ export default function AccountPage({
     onWorkspace();
   };
 
+  const itemsRef = useRef<HistoryItem[]>(items);
+  itemsRef.current = items;
+  const doneSeqRef = useRef<Record<string, number>>({});
+
   const handleToggleDone = async (id: string, doneMessage?: string) => {
     if (!isCloud) {
       toggleDone(user, id);
       if (doneMessage) say(doneMessage);
       return;
     }
-    const target = items.find((i) => i.id === id);
+    const target = itemsRef.current.find((i) => i.id === id);
     if (!target) return;
-    setItems((prev) => prev.map((i) => (i.id === id ? { ...i, done: !target.done } : i)));
-    const res = await toggleDoneCloud(id, !target.done);
+    const nextDone = !target.done;
+    const seq = (doneSeqRef.current[id] ?? 0) + 1;
+    doneSeqRef.current[id] = seq;
+
+    const optimistic: HistoryItem = {
+      ...target,
+      done: nextDone,
+      completedAt: nextDone ? new Date().toISOString() : null,
+    };
+    const nextItems = itemsRef.current.map((i) => (i.id === id ? optimistic : i));
+    itemsRef.current = nextItems;
+    setItems(nextItems);
+
+    const res = await toggleDoneCloud(id, nextDone);
     if (!res.ok) {
-      setItems((prev) => prev.map((i) => (i.id === id ? target : i)));
+      if (doneSeqRef.current[id] === seq) {
+        setItems((prev) => prev.map((i) => (i.id === id ? target : i)));
+      }
       say(res.error);
       return;
     }
-    setItems((prev) => prev.map((i) => (i.id === id ? res.data : i)));
+    if (doneSeqRef.current[id] === seq) {
+      setItems((prev) => prev.map((i) => (i.id === id ? res.data : i)));
+    }
     if (doneMessage) say(doneMessage);
   };
 
@@ -435,6 +455,7 @@ export default function AccountPage({
             key={`wrapped-${wrappedOpenCount}`}
             user={user}
             briefs={items}
+            loading={cloudLoading}
             onExit={exitWrapped}
           />
         ) : (

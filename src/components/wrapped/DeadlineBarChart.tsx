@@ -98,13 +98,13 @@ export default function DeadlineBarChart({
               >
                 <p className="text-[14px] font-semibold text-[color:var(--br-ink)]/70">
                   {missingCompletionTimestamp > 0
-                    ? "Completion timing unavailable"
-                    : "No deadline-eligible completions yet"}
+                    ? "Completion times not recorded"
+                    : "Not enough deadline data yet"}
                 </p>
-                <p className="mt-1 max-w-[32ch] text-[12.5px] leading-relaxed text-[color:var(--br-ink)]/50">
+                <p className="mt-1 max-w-[33ch] text-[12.5px] leading-relaxed text-[color:var(--br-ink)]/50">
                   {missingCompletionTimestamp > 0
-                    ? "Completed briefs don\u2019t record a completion timestamp yet, so timing isn\u2019t guessed."
-                    : "Briefs without both a detected deadline and completion timestamp aren\u2019t scored."}
+                    ? "Older completed briefs did not record when they were ticked done, so on-time vs. late timing isn\u2019t guessed."
+                    : "There isn\u2019t enough completed brief and deadline data to score yet."}
                 </p>
               </motion.div>
             )}

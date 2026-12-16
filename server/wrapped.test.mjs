@@ -1,10 +1,23 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import {
+  briefRowToHistoryItem,
+  buildCloudDonePayload,
+  persistBriefDoneCloud,
+  toMigratedBriefRow,
+} from "../src/lib/briefCompletion.ts";
 import { parseDeadline } from "../src/lib/deadlines.ts";
+import {
+  duplicateHistory,
+  listHistory,
+  toggleDone,
+  upsertHistory,
+} from "../src/lib/storage.ts";
 import {
   buildPersonalMessage,
   calculateDeadlineSummary,
   calculateProductivitySummary,
+  canGenerateWrapped,
   computeDeadlineAxisScale,
   formatReadablePeriod,
   getCurrentYear,
@@ -73,37 +86,35 @@ test("formatReadablePeriod handles invalid dates cleanly", () => {
 const localMs = (year, monthIndex, day, hour = 12, minute = 0) =>
   new Date(year, monthIndex, day, hour, minute, 0, 0).getTime();
 
-test("calculateProductivitySummary returns zeroes when there are no briefs in the selected period", () => {
-  const period = getMonthRange(2, 2026);
+const makeSessionWithDeadline = (phrase) => ({
+  messages: [{ id: "m1", kind: "original", text: `Project brief ${phrase}` }],
+  fields: phrase ? [{ key: "deadline", value: phrase, span: { msgId: "m1" } }] : [],
+  alerts: [],
+  suggestions: [],
+  masked: [],
+});
+
+test("calculateProductivitySummary handles empty periods, historical completed briefs, exclusions, and deduplication", () => {
+  const period = { startDate: "2026-03-01", endDate: "2026-03-31" };
   assert.deepEqual(calculateProductivitySummary([], period), {
     totalBriefs: 0,
     completedBriefs: 0,
     inProgressBriefs: 0,
     completionRate: 0,
   });
-});
 
-test("calculateProductivitySummary counts 2 completed briefs as 2 total, 2 completed, 100%", () => {
-  const period = { startDate: "2026-03-01", endDate: "2026-03-31" };
   const briefs = [
-    { id: "b1", createdAt: localMs(2026, 2, 1, 0, 1), done: true },
-    { id: "b2", createdAt: localMs(2026, 2, 31, 23, 59), done: true },
-  ];
-
-  assert.deepEqual(calculateProductivitySummary(briefs, period), {
-    totalBriefs: 2,
-    completedBriefs: 2,
-    inProgressBriefs: 0,
-    completionRate: 100,
-  });
-});
-
-test("calculateProductivitySummary counts 2 completed and 1 incomplete brief as 3 total, 2 completed", () => {
-  const period = { startDate: "2026-03-01", endDate: "2026-03-31" };
-  const briefs = [
-    { id: "b1", createdAt: localMs(2026, 2, 5), done: true },
-    { id: "b2", createdAt: localMs(2026, 2, 12), done: true },
-    { id: "b3", createdAt: localMs(2026, 2, 20), done: false },
+    // Historical completed brief WITHOUT completedAt remains completed on Page 1
+    { id: "legacy-done", createdAt: localMs(2026, 2, 1, 0, 1), done: true },
+    // Duplicate ID counted once
+    { id: "legacy-done", createdAt: localMs(2026, 2, 1, 0, 1), done: true },
+    { id: "with-ts-done", createdAt: localMs(2026, 2, 14), done: true, completedAt: "2026-03-16T10:00:00.000Z" },
+    { id: "open-brief", createdAt: localMs(2026, 2, 31, 23, 59), done: false },
+    // Deleted / trashed excluded
+    { id: "trashed", createdAt: localMs(2026, 2, 10), done: true, deletedAt: localMs(2026, 2, 11) },
+    // Out-of-period excluded
+    { id: "before", createdAt: localMs(2026, 1, 28, 23, 59), done: true },
+    { id: "after", createdAt: localMs(2026, 3, 1, 0, 1), done: false },
   ];
 
   assert.deepEqual(calculateProductivitySummary(briefs, period), {
@@ -114,166 +125,350 @@ test("calculateProductivitySummary counts 2 completed and 1 incomplete brief as 
   });
 });
 
-test("calculateProductivitySummary excludes out-of-range, deleted/trashed, and duplicate briefs", () => {
-  const period = { startDate: "2026-03-01", endDate: "2026-03-31" };
-  const briefs = [
-    { id: "b-done", createdAt: localMs(2026, 2, 3), done: true },
-    // Duplicate brief ID (e.g. appearing in multiple views) counted once
-    { id: "b-done", createdAt: localMs(2026, 2, 3), done: true },
-    { id: "b-open", createdAt: localMs(2026, 2, 18), done: false },
-    // Trashed / soft-deleted briefs excluded
-    { id: "b-trashed-num", createdAt: localMs(2026, 2, 10), done: true, deletedAt: localMs(2026, 2, 11) },
-    { id: "b-trashed-iso", createdAt: localMs(2026, 2, 12), done: false, deletedAt: "2026-03-13T10:00:00.000Z" },
-    // Outside selected date range
-    { id: "b-before", createdAt: localMs(2026, 1, 28, 23, 59), done: true },
-    { id: "b-after", createdAt: localMs(2026, 3, 1, 0, 1), done: false },
-  ];
-
-  assert.deepEqual(calculateProductivitySummary(briefs, period), {
-    totalBriefs: 2,
-    completedBriefs: 1,
-    inProgressBriefs: 1,
-    completionRate: 50,
-  });
-});
-
-test("calculateDeadlineSummary classifies briefs accurately when both valid deadline and completion timestamp exist", () => {
+test("calculateDeadlineSummary classifies before/at/after deadline and incomplete pending/overdue briefs", () => {
   const period = { startDate: "2026-04-01", endDate: "2026-04-30" };
-  const briefCreated = localMs(2026, 3, 5, 10, 0);
+  const nowMs = Date.parse("2026-04-15T12:00:00.000Z");
+  const apr5Created = localMs(2026, 3, 5, 10, 0);
   // "tomorrow" from April 5 local resolves to end of April 6 (23:59:59)
   const expectedTomorrowMs = new Date(2026, 3, 6, 23, 59, 59).getTime();
 
-  const sessionWithDeadline = {
-    messages: [{ id: "m1", kind: "original", text: "Need this tomorrow" }],
-    fields: [{ key: "deadline", value: "tomorrow", span: { msgId: "m1" } }],
-    alerts: [],
-    suggestions: [],
-    masked: [],
-  };
-
   assert.equal(
-    resolveBriefDeadlineMs({
-      id: "extracted",
-      createdAt: briefCreated,
-      done: true,
-      session: sessionWithDeadline,
-      times: { m1: briefCreated },
-    }, parseDeadline),
+    resolveBriefDeadlineMs(
+      {
+        id: "extracted",
+        createdAt: apr5Created,
+        done: true,
+        session: makeSessionWithDeadline("tomorrow"),
+        times: { m1: apr5Created },
+      },
+      parseDeadline,
+    ),
     expectedTomorrowMs,
   );
 
   const briefs = [
-    // Completed on time using extracted session deadline
+    // 1. Completed before extracted deadline -> on time
     {
-      id: "b-on-time-extracted",
-      createdAt: briefCreated,
+      id: "on-time-before",
+      createdAt: apr5Created,
       done: true,
-      completedAt: new Date(2026, 3, 6, 18, 0, 0).getTime(),
-      session: sessionWithDeadline,
-      times: { m1: briefCreated },
+      completedAt: new Date(2026, 3, 6, 18, 0, 0).toISOString(),
+      session: makeSessionWithDeadline("tomorrow"),
+      times: { m1: apr5Created },
     },
-    // Completed right on exact deadline boundary
+    // 2. Completed exactly at deadline -> on time
     {
-      id: "b-boundary",
+      id: "on-time-exact",
       createdAt: localMs(2026, 3, 10),
       done: true,
       deadlineAt: "2026-04-12T18:00:00.000Z",
       completedAt: "2026-04-12T18:00:00.000Z",
     },
-    // Completed late (timezone offset resolved to UTC ms)
+    // 3. Completed after deadline (even if completedAt is in May, createdAt in April keeps it in period!)
     {
-      id: "b-late",
-      createdAt: localMs(2026, 3, 15),
+      id: "late-cross-month",
+      createdAt: localMs(2026, 3, 29),
       done: true,
-      deadlineAt: "2026-04-17T12:00:00.000Z",
-      completedAt: "2026-04-17T18:00:00+05:30", // 12:30Z > 12:00Z
+      deadlineAt: "2026-04-30T18:00:00.000Z",
+      completedAt: "2026-05-01T09:00:00.000Z",
     },
-    // Duplicate ID counted once
+    // 4. Incomplete with future deadline -> pending (excluded from completed rate/bars)
     {
-      id: "b-late",
-      createdAt: localMs(2026, 3, 15),
-      done: true,
-      deadlineAt: "2026-04-17T12:00:00.000Z",
-      completedAt: "2026-04-17T18:00:00+05:30",
+      id: "pending-future",
+      createdAt: localMs(2026, 3, 12),
+      done: false,
+      deadlineAt: "2026-04-20T18:00:00.000Z",
+    },
+    // 5. Incomplete with past deadline -> overdue (excluded from completed rate/bars)
+    {
+      id: "overdue-past",
+      createdAt: localMs(2026, 3, 8),
+      done: false,
+      session: makeSessionWithDeadline("tomorrow"), // April 9 23:59:59 < April 15 nowMs
+      times: { m1: localMs(2026, 3, 8, 9, 0) },
     },
   ];
 
-  assert.deepEqual(calculateDeadlineSummary(briefs, period, parseDeadline), {
+  assert.deepEqual(calculateDeadlineSummary(briefs, period, parseDeadline, nowMs), {
     completedOnTime: 2,
     completedLate: 1,
     onTimeRate: 67,
+    pending: 1,
+    overdue: 1,
     missingCompletionTimestamp: 0,
   });
 });
 
-test("calculateDeadlineSummary excludes briefs missing deadline or genuine completion timestamp and ignores updatedAt", () => {
+test("calculateDeadlineSummary excludes missing/invalid deadlines, missing completedAt, deleted/trashed, and out-of-range briefs", () => {
   const period = { startDate: "2026-04-01", endDate: "2026-04-30" };
+  const nowMs = Date.parse("2026-04-20T12:00:00.000Z");
   const created = localMs(2026, 3, 4, 9, 0);
 
   const briefs = [
-    // Current HistoryItem shape: done=true + extracted deadline, NO completedAt (only updatedAt)
+    // Missing deadline -> excluded from all deadline stats
     {
-      id: "missing-completedAt",
-      createdAt: created,
-      updatedAt: localMs(2026, 3, 25),
-      done: true,
-      session: {
-        messages: [{ id: "m1", kind: "original", text: "Need logo by Friday" }],
-        fields: [{ key: "deadline", value: "tomorrow", span: { msgId: "m1" } }],
-        alerts: [],
-        suggestions: [],
-        masked: [],
-      },
-      times: { m1: created },
-    },
-    // Missing deadline (done=true, completedAt provided, no deadline field)
-    {
-      id: "missing-deadline",
+      id: "no-deadline",
       createdAt: created,
       done: true,
       completedAt: "2026-04-05T10:00:00.000Z",
-      deadlineAt: null,
+      session: makeSessionWithDeadline(null),
     },
-    // Invalid deadline / completion timestamps
+    // Unparseable / invalid deadline -> excluded
     {
       id: "invalid-deadline",
       createdAt: created,
       done: true,
       completedAt: "2026-04-05T10:00:00.000Z",
-      deadlineAt: "not-a-date",
+      deadlineAt: "not-a-timestamp",
+      session: makeSessionWithDeadline("whenever works"),
     },
+    // Historical completed brief without completedAt (even with updatedAt!) -> excluded from completed performance
     {
-      id: "invalid-completedAt",
+      id: "legacy-no-completedAt",
       createdAt: created,
+      updatedAt: localMs(2026, 3, 25),
       done: true,
-      completedAt: "invalid",
-      deadlineAt: "2026-04-06T10:00:00.000Z",
+      completedAt: null,
+      session: makeSessionWithDeadline("tomorrow"),
+      times: { m1: created },
     },
-    // Incomplete brief (done=false) excluded even if timestamps exist
+    // Incomplete brief with valid future deadline -> still counted as pending in empty completed state
     {
-      id: "incomplete-brief",
+      id: "pending-only",
       createdAt: created,
       done: false,
-      deadlineAt: "2026-04-01T10:00:00.000Z",
-      completedAt: "2026-04-02T10:00:00.000Z",
+      deadlineAt: "2026-04-25T18:00:00.000Z",
     },
-    // Deleted brief excluded
+    // Incomplete brief with valid past deadline -> counted as overdue
+    {
+      id: "overdue-only",
+      createdAt: created,
+      done: false,
+      deadlineAt: "2026-04-10T18:00:00.000Z",
+    },
+    // Trashed / deleted brief excluded
     {
       id: "deleted-brief",
       createdAt: created,
       done: true,
       deadlineAt: "2026-04-06T10:00:00.000Z",
       completedAt: "2026-04-05T10:00:00.000Z",
-      deletedAt: localMs(2026, 3, 7),
+      deletedAt: "2026-04-07T00:00:00.000Z",
+    },
+    // Outside period excluded even if completed inside April
+    {
+      id: "before-period",
+      createdAt: localMs(2026, 2, 30, 12, 0),
+      done: true,
+      deadlineAt: "2026-04-05T10:00:00.000Z",
+      completedAt: "2026-04-04T10:00:00.000Z",
     },
   ];
 
-  assert.deepEqual(calculateDeadlineSummary(briefs, period, parseDeadline), {
+  assert.deepEqual(calculateDeadlineSummary(briefs, period, parseDeadline, nowMs), {
     completedOnTime: 0,
     completedLate: 0,
     onTimeRate: 0,
-    missingCompletionTimestamp: 2, // missing-completedAt & invalid-completedAt had detected deadlines
+    pending: 1,
+    overdue: 1,
+    missingCompletionTimestamp: 1,
   });
+});
+
+test("LocalStorage/demo toggleDone records completedAt on complete, clears on undo, records new timestamp on re-complete, and resets on duplicate", () => {
+  const prevStorage = globalThis.localStorage;
+  const prevWindow = globalThis.window;
+  const store = new Map();
+
+  globalThis.localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => { store.set(k, String(v)); },
+    removeItem: (k) => { store.delete(k); },
+    clear: () => { store.clear(); },
+    key: (i) => Array.from(store.keys())[i] ?? null,
+    get length() { return store.size; },
+  };
+  globalThis.window = {
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => true,
+  };
+
+  try {
+    const user = "demo_freelancer";
+    const id = "b_test_local";
+    const t0 = Date.parse("2026-04-02T09:00:00.000Z");
+    const session = makeSessionWithDeadline("by Friday");
+
+    upsertHistory(user, id, session, t0);
+    let item = listHistory(user).find((x) => x.id === id);
+    assert.equal(item.done, false);
+    assert.equal(item.completedAt, null);
+
+    // Mark completed -> timestamp recorded
+    const t1 = Date.parse("2026-04-03T11:30:00.000Z");
+    toggleDone(user, id, t1);
+    item = listHistory(user).find((x) => x.id === id);
+    assert.equal(item.done, true);
+    assert.equal(item.completedAt, "2026-04-03T11:30:00.000Z");
+
+    // Duplicate while completed -> copy starts incomplete with cleared completedAt
+    const dupId = duplicateHistory(user, id);
+    const dup = listHistory(user).find((x) => x.id === dupId);
+    assert.equal(dup.done, false);
+    assert.equal(dup.completedAt, null);
+
+    // Undo completion -> timestamp cleared
+    toggleDone(user, id, Date.parse("2026-04-03T12:00:00.000Z"));
+    item = listHistory(user).find((x) => x.id === id);
+    assert.equal(item.done, false);
+    assert.equal(item.completedAt, null);
+
+    // Mark completed again later -> new timestamp recorded
+    const t2 = Date.parse("2026-04-04T15:45:00.000Z");
+    toggleDone(user, id, t2);
+    item = listHistory(user).find((x) => x.id === id);
+    assert.equal(item.done, true);
+    assert.equal(item.completedAt, "2026-04-04T15:45:00.000Z");
+  } finally {
+    globalThis.localStorage = prevStorage;
+    globalThis.window = prevWindow;
+  }
+});
+
+test("Supabase persistence helpers record/clear completed_at and preserve legacy rows without inventing timestamps", async () => {
+  const t1 = Date.parse("2026-04-05T14:20:00.000Z");
+  assert.deepEqual(buildCloudDonePayload(true, t1), {
+    done: true,
+    completed_at: "2026-04-05T14:20:00.000Z",
+  });
+  assert.deepEqual(buildCloudDonePayload(false, t1), {
+    done: false,
+    completed_at: null,
+  });
+
+  // Legacy cloud row: done=true, completed_at=null -> preserves completedAt=null without using updated_at
+  const legacyMapped = briefRowToHistoryItem({
+    id: "cloud-legacy",
+    user_id: "uid-1",
+    local_id: null,
+    title: "Legacy brief",
+    done: true,
+    completed_at: null,
+    starred: false,
+    renamed: false,
+    session: makeSessionWithDeadline("tomorrow"),
+    message_times: null,
+    created_at: "2026-03-01T10:00:00.000Z",
+    updated_at: "2026-03-05T10:00:00.000Z",
+    deleted_at: null,
+  });
+  assert.equal(legacyMapped.done, true);
+  assert.equal(legacyMapped.completedAt, null);
+
+  // Stale completed_at on an incomplete cloud row is never surfaced
+  const staleMapped = briefRowToHistoryItem({
+    id: "cloud-stale",
+    user_id: "uid-1",
+    local_id: null,
+    title: "Open brief",
+    done: false,
+    completed_at: "2026-04-01T10:00:00.000Z",
+    starred: false,
+    renamed: false,
+    session: makeSessionWithDeadline(null),
+    message_times: null,
+    created_at: "2026-04-01T08:00:00.000Z",
+    updated_at: "2026-04-01T08:00:00.000Z",
+    deleted_at: null,
+  });
+  assert.equal(staleMapped.done, false);
+  assert.equal(staleMapped.completedAt, null);
+
+  // Full Supabase update flow: complete -> undo -> re-complete
+  const updates = [];
+  const fakeClient = {
+    from(table) {
+      assert.equal(table, "briefs");
+      return {
+        update(values) {
+          updates.push(values);
+          return {
+            eq(col, val) {
+              assert.equal(col, "id");
+              assert.equal(val, "b-cloud-1");
+              return {
+                eq(uCol, uVal) {
+                  assert.equal(uCol, "user_id");
+                  assert.equal(uVal, "uid-1");
+                  return {
+                    is(dCol, dVal) {
+                      assert.equal(dCol, "deleted_at");
+                      assert.equal(dVal, null);
+                      return {
+                        select(cols) {
+                          assert.equal(cols, "*");
+                          return {
+                            async single() {
+                              return {
+                                data: {
+                                  id: "b-cloud-1",
+                                  user_id: "uid-1",
+                                  local_id: null,
+                                  title: "Client landing page",
+                                  done: values.done,
+                                  completed_at: values.completed_at,
+                                  starred: false,
+                                  renamed: false,
+                                  session: makeSessionWithDeadline("tomorrow"),
+                                  message_times: null,
+                                  created_at: "2026-04-01T08:00:00.000Z",
+                                  updated_at: "2026-04-01T08:00:00.000Z",
+                                  deleted_at: null,
+                                },
+                                error: null,
+                              };
+                            },
+                          };
+                        },
+                      };
+                    },
+                  };
+                },
+              };
+            },
+          };
+        },
+      };
+    },
+  };
+
+  const r1 = await persistBriefDoneCloud(fakeClient, "uid-1", "b-cloud-1", true, Date.parse("2026-04-02T10:00:00Z"));
+  assert.equal(r1.ok, true);
+  if (r1.ok) {
+    assert.equal(r1.data.done, true);
+    assert.equal(r1.data.completedAt, "2026-04-02T10:00:00.000Z");
+  }
+
+  const r2 = await persistBriefDoneCloud(fakeClient, "uid-1", "b-cloud-1", false, Date.parse("2026-04-02T11:00:00Z"));
+  assert.equal(r2.ok, true);
+  if (r2.ok) {
+    assert.equal(r2.data.done, false);
+    assert.equal(r2.data.completedAt, null);
+  }
+
+  const r3 = await persistBriefDoneCloud(fakeClient, "uid-1", "b-cloud-1", true, Date.parse("2026-04-03T16:45:00Z"));
+  assert.equal(r3.ok, true);
+  if (r3.ok) {
+    assert.equal(r3.data.done, true);
+    assert.equal(r3.data.completedAt, "2026-04-03T16:45:00.000Z");
+  }
+
+  assert.deepEqual(updates, [
+    { done: true, completed_at: "2026-04-02T10:00:00.000Z" },
+    { done: false, completed_at: null },
+    { done: true, completed_at: "2026-04-03T16:45:00.000Z" },
+  ]);
 });
 
 test("computeDeadlineAxisScale produces clean integer ticks and exact proportions", () => {
@@ -287,7 +482,7 @@ test("computeDeadlineAxisScale produces clean integer ticks and exact proportion
 test("buildPersonalMessage generates brief-only messages across zero, 100%, mixed, low, and deadline outcomes", () => {
   const zeroMsg = buildPersonalMessage(
     { totalBriefs: 0, completedBriefs: 0, inProgressBriefs: 0, completionRate: 0 },
-    { completedOnTime: 0, completedLate: 0, onTimeRate: 0, missingCompletionTimestamp: 0 },
+    { completedOnTime: 0, completedLate: 0, onTimeRate: 0, pending: 0, overdue: 0, missingCompletionTimestamp: 0 },
   );
   assert.equal(zeroMsg.tone, "quiet");
   assert.match(zeroMsg.supporting, /no briefs were submitted/i);
@@ -295,14 +490,14 @@ test("buildPersonalMessage generates brief-only messages across zero, 100%, mixe
 
   const noneDone = buildPersonalMessage(
     { totalBriefs: 4, completedBriefs: 0, inProgressBriefs: 4, completionRate: 0 },
-    { completedOnTime: 0, completedLate: 0, onTimeRate: 0, missingCompletionTimestamp: 0 },
+    { completedOnTime: 0, completedLate: 0, onTimeRate: 0, pending: 2, overdue: 1, missingCompletionTimestamp: 0 },
   );
   assert.equal(noneDone.tone, "forward");
   assert.match(noneDone.supporting, /4 briefs/i);
 
   const allDoneHistoryOnly = buildPersonalMessage(
     { totalBriefs: 2, completedBriefs: 2, inProgressBriefs: 0, completionRate: 100 },
-    { completedOnTime: 0, completedLate: 0, onTimeRate: 0, missingCompletionTimestamp: 2 },
+    { completedOnTime: 0, completedLate: 0, onTimeRate: 0, pending: 0, overdue: 0, missingCompletionTimestamp: 2 },
   );
   assert.equal(allDoneHistoryOnly.tone, "celebrate");
   assert.match(allDoneHistoryOnly.supporting, /2 briefs/i);
@@ -310,7 +505,7 @@ test("buildPersonalMessage generates brief-only messages across zero, 100%, mixe
 
   const highWithStrongDeadlines = buildPersonalMessage(
     { totalBriefs: 10, completedBriefs: 8, inProgressBriefs: 2, completionRate: 80 },
-    { completedOnTime: 7, completedLate: 1, onTimeRate: 88, missingCompletionTimestamp: 0 },
+    { completedOnTime: 7, completedLate: 1, onTimeRate: 88, pending: 1, overdue: 1, missingCompletionTimestamp: 0 },
   );
   assert.equal(highWithStrongDeadlines.tone, "celebrate");
   assert.match(highWithStrongDeadlines.supporting, /8 of 10 briefs/i);
@@ -319,9 +514,106 @@ test("buildPersonalMessage generates brief-only messages across zero, 100%, mixe
 
   const lowFewBriefs = buildPersonalMessage(
     { totalBriefs: 4, completedBriefs: 1, inProgressBriefs: 3, completionRate: 25 },
-    { completedOnTime: 0, completedLate: 0, onTimeRate: 0, missingCompletionTimestamp: 0 },
+    { completedOnTime: 0, completedLate: 0, onTimeRate: 0, pending: 0, overdue: 0, missingCompletionTimestamp: 0 },
   );
   assert.equal(lowFewBriefs.tone, "forward");
   assert.match(lowFewBriefs.headlineLines.join(" "), /every finished brief counts/i);
   assert.doesNotMatch(lowFewBriefs.supporting, /\btask/i);
+});
+
+test("canGenerateWrapped gates generation while cloud history is loading", () => {
+  const period = getMonthRange(2, 2026);
+  assert.equal(canGenerateWrapped(null, false), false);
+  assert.equal(canGenerateWrapped(null, true), false);
+  assert.equal(canGenerateWrapped(period, true), false);
+  assert.equal(canGenerateWrapped(period, false), true);
+});
+
+test("toMigratedBriefRow preserves legacy completed briefs without invented completed_at and clears undone timestamps", () => {
+  const session = makeSessionWithDeadline("by Friday");
+  const t0 = Date.parse("2026-03-01T10:00:00.000Z");
+
+  // Legacy completed brief with unknown historical completedAt keeps done: true and completed_at: null
+  const legacyRow = toMigratedBriefRow(
+    "uid-1",
+    {
+      id: "legacy-1",
+      done: true,
+      completedAt: undefined,
+      starred: false,
+      renamed: false,
+      session,
+      times: { m1: t0 },
+      createdAt: t0,
+      updatedAt: Date.parse("2026-03-05T10:00:00.000Z"),
+    },
+    "Legacy brief",
+    null,
+  );
+  assert.equal(legacyRow.done, true);
+  assert.equal(legacyRow.completed_at, null);
+  assert.equal(legacyRow.local_id, "legacy-1");
+
+  // Recorded ISO completedAt is preserved cleanly
+  const recordedRow = toMigratedBriefRow(
+    "uid-1",
+    {
+      id: "recorded-1",
+      done: true,
+      completedAt: "2026-03-03T14:30:00.000Z",
+      starred: true,
+      renamed: true,
+      session,
+      times: { m1: t0 },
+      createdAt: t0,
+      updatedAt: t0,
+    },
+    "Recorded brief",
+    null,
+  );
+  assert.equal(recordedRow.done, true);
+  assert.equal(recordedRow.completed_at, "2026-03-03T14:30:00.000Z");
+
+  // Incomplete brief clears any stale completedAt
+  const undoneRow = toMigratedBriefRow(
+    "uid-1",
+    {
+      id: "undone-1",
+      done: false,
+      completedAt: "2026-03-03T14:30:00.000Z",
+      starred: false,
+      renamed: false,
+      session,
+      times: { m1: t0 },
+      createdAt: t0,
+      updatedAt: t0,
+    },
+    "Undone brief",
+    null,
+  );
+  assert.equal(undoneRow.done, false);
+  assert.equal(undoneRow.completed_at, null);
+
+  // Legacy trashed brief completed without timestamp preserves completed_at: null + non-null local_id
+  const deletedAtMs = Date.parse("2026-03-06T09:00:00.000Z");
+  const trashedLegacyRow = toMigratedBriefRow(
+    "uid-1",
+    {
+      id: "trashed-legacy-1",
+      done: true,
+      completedAt: null,
+      starred: false,
+      renamed: false,
+      session,
+      times: { m1: t0 },
+      createdAt: t0,
+      updatedAt: t0,
+    },
+    "Trashed legacy brief",
+    deletedAtMs,
+  );
+  assert.equal(trashedLegacyRow.done, true);
+  assert.equal(trashedLegacyRow.completed_at, null);
+  assert.equal(trashedLegacyRow.local_id, "trashed-legacy-1");
+  assert.equal(trashedLegacyRow.deleted_at, "2026-03-06T09:00:00.000Z");
 });

@@ -22,6 +22,10 @@ export interface DeadlineSummary {
   completedOnTime: number;
   completedLate: number;
   onTimeRate: number;
+  /** Incomplete briefs with a detected deadline still in the future (`deadlineMs > nowMs`). */
+  pending: number;
+  /** Incomplete briefs whose detected deadline has passed (`deadlineMs <= nowMs`). */
+  overdue: number;
   /** Completed briefs with a detected deadline that lack a stored completion timestamp. */
   missingCompletionTimestamp: number;
 }
@@ -93,6 +97,13 @@ export function getYearRange(year: number = getCurrentYear()): WrappedPeriod {
     label: `This year (${year})`,
     year,
   };
+}
+
+export function canGenerateWrapped(
+  selectedPeriod: WrappedPeriod | null,
+  loading: boolean = false,
+): boolean {
+  return Boolean(selectedPeriod) && !loading;
 }
 
 export function validateCustomRange(
@@ -251,25 +262,36 @@ export function calculateProductivitySummary(
 }
 
 /**
- * Computes the Page-2 deadline metrics using only completed briefs that possess
- * both a valid detected deadline and a genuine completion timestamp (`completedAt`).
- * Never uses `updatedAt` or fabricated timestamps.
+ * Computes the Page-2 deadline metrics for briefs created in `period`:
+ * - Completed on-time / late & on-time rate require both a valid detected deadline and genuine `completedAt`.
+ * - Incomplete briefs with a valid detected deadline are classified into `pending` (future) or `overdue` (past),
+ *   without affecting the completed bar counts or `onTimeRate`.
  */
 export function calculateDeadlineSummary(
   briefs: readonly WrappedBriefInput[],
   period: Pick<WrappedPeriod, "startDate" | "endDate">,
   parsePhrase?: DeadlinePhraseParser,
+  nowMs: number = Date.now(),
 ): DeadlineSummary {
   const inPeriod = filterBriefsInPeriod(briefs, period);
   let completedOnTime = 0;
   let completedLate = 0;
+  let pending = 0;
+  let overdue = 0;
   let missingCompletionTimestamp = 0;
 
   for (const brief of inPeriod) {
-    if (!brief.done) continue;
-
     const deadlineMs = resolveBriefDeadlineMs(brief, parsePhrase);
     if (deadlineMs === null) continue;
+
+    if (!brief.done) {
+      if (deadlineMs > nowMs) {
+        pending += 1;
+      } else {
+        overdue += 1;
+      }
+      continue;
+    }
 
     const completedMs = parseTimestampMs(brief.completedAt);
     if (completedMs === null) {
@@ -291,6 +313,8 @@ export function calculateDeadlineSummary(
     completedOnTime,
     completedLate,
     onTimeRate,
+    pending,
+    overdue,
     missingCompletionTimestamp,
   };
 }

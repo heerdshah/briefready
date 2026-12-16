@@ -6,6 +6,7 @@ import type { HistoryItem } from "../../lib/storage";
 import {
   calculateDeadlineSummary,
   calculateProductivitySummary,
+  canGenerateWrapped,
   formatReadablePeriod,
   getCurrentYear,
   getMonthRange,
@@ -43,10 +44,12 @@ function OptionIndicator({ selected }: { selected: boolean }) {
 export default function WrappedExperience({
   user,
   briefs,
+  loading = false,
   onExit,
 }: {
   user: string;
   briefs: HistoryItem[];
+  loading?: boolean;
   onExit: () => void;
 }) {
   const reduced = useReducedMotion();
@@ -114,8 +117,10 @@ export default function WrappedExperience({
     [briefs, confirmedPeriod],
   );
 
+  const canGenerate = canGenerateWrapped(selectedPeriod, loading);
+
   const handleGenerate = () => {
-    if (!selectedPeriod) return;
+    if (!selectedPeriod || loading) return;
     setConfirmedPeriod(selectedPeriod);
     setStage("page1");
   };
@@ -380,7 +385,7 @@ export default function WrappedExperience({
                 {...reveal(0.28)}
                 className="mt-9 flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between"
               >
-                <div className="min-h-[24px]">
+                <div className="min-h-[24px] space-y-1.5">
                   {selectedPeriod ? (
                     <p className="text-[14.5px] text-[color:var(--br-ink)]/75">
                       Selected period:{" "}
@@ -393,21 +398,48 @@ export default function WrappedExperience({
                       Choose one of the options above to unlock your Wrapped.
                     </p>
                   )}
+
+                  {loading && (
+                    <p
+                      role="status"
+                      aria-live="polite"
+                      className="flex items-center gap-2 text-[13px] font-medium text-[color:var(--br-ink)]/65"
+                    >
+                      <span
+                        aria-hidden
+                        className={`h-2 w-2 rounded-full bg-[color:var(--br-orange)] ${reduced ? "" : "animate-pulse"}`}
+                      />
+                      Loading your brief history&hellip;
+                    </p>
+                  )}
                 </div>
 
                 <motion.button
                   type="button"
-                  disabled={!selectedPeriod}
+                  disabled={!canGenerate}
+                  aria-busy={loading || undefined}
                   onClick={handleGenerate}
-                  whileHover={!reduced && selectedPeriod ? { y: -1 } : undefined}
-                  whileTap={!reduced && selectedPeriod ? { scale: 0.985 } : undefined}
+                  whileHover={!reduced && canGenerate ? { y: -1 } : undefined}
+                  whileTap={!reduced && canGenerate ? { scale: 0.985 } : undefined}
                   transition={{ duration: DUR.quick, ease: EASE_SMOOTH }}
                   className="inline-flex shrink-0 items-center justify-center gap-2.5 rounded-full bg-[color:var(--br-ink)] px-7 py-3.5 text-[15.5px] font-semibold text-[color:var(--br-on-ink)] transition-opacity duration-200 disabled:cursor-not-allowed disabled:opacity-40"
                 >
-                  Generate My Wrapped
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                    <path d="M5 12h14M13 6l6 6-6 6" />
-                  </svg>
+                  {loading ? (
+                    <>
+                      <span
+                        aria-hidden
+                        className={`h-3.5 w-3.5 rounded-full border-2 border-current border-t-transparent ${reduced ? "" : "animate-spin"}`}
+                      />
+                      <span>Loading briefs&hellip;</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>Generate My Wrapped</span>
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                        <path d="M5 12h14M13 6l6 6-6 6" />
+                      </svg>
+                    </>
+                  )}
                 </motion.button>
               </motion.div>
             </motion.div>
