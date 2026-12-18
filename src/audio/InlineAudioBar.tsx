@@ -15,6 +15,35 @@ export interface InlineAudioBarProps {
 
 const ACCEPTED_AUDIO = ".mp3,.wav,.m4a,.ogg,.webm,audio/*";
 
+/** Shown while the audio service works; the service reports no progress, so the label follows elapsed time. */
+const LOADING_STEPS: { after: number; label: string }[] = [
+  { after: 0, label: "Reading the recording" },
+  { after: 3, label: "Writing down what was said" },
+  { after: 9, label: "Putting it into clear English" },
+  { after: 16, label: "Almost there" },
+];
+const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+
+function TranscribingCard({ elapsed }: { elapsed: number }) {
+  const step = [...LOADING_STEPS].reverse().find((x) => elapsed >= x.after) ?? LOADING_STEPS[0];
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="mt-2 rounded-xl border border-[color:var(--br-line)] bg-[color:var(--br-surface)] px-3.5 py-3"
+    >
+      <div className="flex items-center justify-between gap-3 text-[12.5px]">
+        <span key={step.label} className="t-think-shimmer br-fade-in font-semibold" data-text={`${step.label}...`}>
+          {step.label}...
+        </span>
+        <span className="shrink-0 font-mono text-[11.5px] tabular-nums text-[color:var(--br-ink)]/50">{clock(elapsed)}</span>
+      </div>
+      <div className="br-audio-progress mt-2.5" aria-hidden="true" />
+      <p className="mt-2 text-[11.5px] text-[color:var(--br-ink)]/55">Usually takes 10 to 15 seconds.</p>
+    </div>
+  );
+}
+
 export function InlineAudioBar({
   endpoint = DEFAULT_AUDIO_ENDPOINT,
   disabled = false,
@@ -26,6 +55,15 @@ export function InlineAudioBar({
   const [isDragging, setIsDragging] = useState(false);
   const [status, setStatus] = useState("");
   const [isError, setIsError] = useState(false);
+  const [elapsed, setElapsed] = useState(0);
+
+  useEffect(() => {
+    if (!isTranscribing) return;
+    setElapsed(0);
+    const started = Date.now();
+    const id = window.setInterval(() => setElapsed(Math.floor((Date.now() - started) / 1000)), 500);
+    return () => window.clearInterval(id);
+  }, [isTranscribing]);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -102,14 +140,24 @@ export function InlineAudioBar({
           }}
           onDragLeave={() => setIsDragging(false)}
           onDrop={handleDrop}
-          className={`cursor-pointer rounded-full border border-dashed px-3.5 py-1.5 text-[12.5px] font-medium transition-colors ${
-            isDragging
+          aria-disabled={disabled || isTranscribing}
+          className={`inline-flex items-center gap-1.5 rounded-full border border-dashed px-3.5 py-1.5 text-[12.5px] font-medium transition-colors ${
+            isTranscribing
+              ? "cursor-wait border-[color:var(--br-orange)] bg-[color:var(--br-surface)] text-[color:var(--br-ink)]/75"
+              : isDragging
               ? "border-[color:var(--br-orange)] bg-orange-50 text-[color:var(--br-ink)]"
               : "border-[color:var(--br-line)] bg-[color:var(--br-surface)] text-[color:var(--br-ink)]/75 hover:border-[color:var(--br-orange)]"
           }`}
           title="Drop or click to upload .mp3, .wav, .m4a, .ogg, or .webm"
         >
-          📁 Drop or Upload Audio
+          {isTranscribing ? (
+            <>
+              <span className="br-spinner" aria-hidden="true" />
+              Transcribing...
+            </>
+          ) : (
+            "📁 Drop or Upload Audio"
+          )}
         </div>
 
         <input
@@ -124,7 +172,9 @@ export function InlineAudioBar({
         />
       </div>
 
-      {status && (
+      {isTranscribing && <TranscribingCard elapsed={elapsed} />}
+
+      {status && !isTranscribing && (
         <p
           role="status"
           className={`mt-1.5 text-[12.5px] ${

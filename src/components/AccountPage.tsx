@@ -942,8 +942,6 @@ export default function AccountPage({
         <AccountSettings
           user={user}
           authSource={authSource}
-          briefs={items}
-          briefsLoading={cloudLoading}
           onUserChanged={onUserChanged}
           onAccountDeleted={onAccountDeleted}
           notify={say}

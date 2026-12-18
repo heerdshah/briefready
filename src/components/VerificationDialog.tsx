@@ -22,12 +22,15 @@ export default function VerificationDialog({
   }, [outcome, onClose]);
 
   const ok = outcome?.status === "verified";
-  const title = ok ? "Email address verified" : outcome?.status === "failed" && outcome.reason === "expired" ? "Verification link expired" : "Verification unsuccessful";
+  const expired = outcome?.status === "failed" && outcome.reason === "expired";
+  const title = ok ? "Your account has been verified" : expired ? "This verification link has expired" : "We could not verify your email address";
   const body = ok
-    ? "Thank you. Your email address has been verified and your account is now active. You may sign in using the email address and password you registered with."
-    : outcome?.status === "failed" && outcome.reason === "expired"
-      ? "This verification link has expired or has already been used. If you have already verified your email, you may sign in. Otherwise, please create your account again to receive a new link."
-      : "We were unable to verify your email address from this link. Please try the link again, or create your account again to receive a new one.";
+    ? outcome.where === "signup-tab"
+      ? "Your email address has been confirmed and your BriefReady account is now active. You may now sign in using the email address and password you registered with."
+      : "Thank you for confirming your email address. Your BriefReady account is now active. You may sign in on this page, or return to the page where you created your account, using the email address and password you registered with."
+    : expired
+      ? "For your security, verification links can be used only once and are valid for a limited time. If you have already verified your email address, please sign in. Otherwise, register again to receive a new verification link."
+      : "The verification link appears to be invalid or incomplete. Please open the most recent link from your inbox, or register again to receive a new one.";
 
   return (
     <AnimatePresence>
@@ -68,7 +71,7 @@ export default function VerificationDialog({
               onClick={onContinue}
               className="mt-7 w-full rounded-xl bg-[color:var(--br-ink)] px-5 py-3.5 text-[15.5px] font-semibold text-[color:var(--br-on-ink)] transition-transform hover:scale-[1.015]"
             >
-              {ok ? "Continue to sign in →" : "Go to sign in →"}
+              {ok ? "Sign in to your account →" : "Go to sign in →"}
             </button>
           </motion.div>
         </motion.div>

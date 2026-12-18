@@ -56,7 +56,21 @@ const TERMS: Term[] = [
   { key: "features", re: `\\bpop-?ups?\\b`, label: "Popups" },
   { key: "features", re: `\\bautoplay\\b`, label: "Autoplay" },
   { key: "features", re: `\\bvideos?\\b`, label: "Video" },
+  // functional features clients ask for by name ("website mein booking system add kar dena")
+  { key: "features", re: `\\b(?:(?:online\\s+)?bookings?(?:\\s+(?:system|feature|form|page|module|option|calendar))?|(?:online\\s+|book(?:ing)?\\s+)(?:appointments?|reservations?)|(?:appointment|reservation|table)\\s+(?:booking|system|form|page|module|feature)s?)\\b(?!\\s+(?:fee|amount|charges?))`, label: "Booking system" },
+  { key: "features", re: `\\b(?:select|choose|pick|book)(?:s|ing)?\\s+(?:a\\s+|an\\s+|their\\s+|your\\s+|the\\s+|own\\s+)*(?:time\\s+)?slots?\\b|\\b(?:time\\s+)?slot\\s+(?:selection|booking|picker)\\b`, label: "Slot selection" },
+  { key: "features", re: `\\b(?:online\\s+payments?|payment\\s+(?:gateway|option|integration|system|page)s?|(?:add|accept|take|collect|integrate)\\s+(?:online\\s+)?payments?|upi\\s+payments?|razorpay|stripe)\\b`, label: "Online payment" },
+  { key: "features", re: `\\bonline\\s+order(?:ing|s)?\\b|\\border(?:ing)?\\s+online\\b`, label: "Online ordering" },
+  { key: "features", re: `\\b(?:shopping\\s+)?cart\\b|\\bcheckout\\b`, label: "Cart and checkout" },
+  { key: "features", re: `\\bgoogle\\s+maps?\\b|\\blocation\\s+map\\b|\\bmap\\s+(?:of|showing|with)\\b`, label: "Map" },
+  { key: "features", re: `\\b(?:customer|google)\\s+reviews\\b|\\breviews?\\s+section\\b`, label: "Reviews" },
+  { key: "features", re: `\\bmulti-?lingual\\b|\\blanguage\\s+(?:switch(?:er)?|toggle|option)s?\\b`, label: "Multiple languages" },
+  { key: "features", re: `\\b(?:email|sms|whatsapp)\\s+(?:notifications?|alerts?|reminders?|confirmations?)\\b`, label: "Notifications" },
+  { key: "features", re: `\\badmin\\s+(?:panel|dashboard)\\b|\\bcms\\b`, label: "Admin panel" },
 ];
+
+// "Don't add payment now, it will be done in the next phase" defers a feature; it is not a permanent "no".
+const DEFER = /\b(?:now|right now|for now|yet|abhi|next phase|later|phase\s*(?:2|two)|second phase|baad mein|in future|future)\b/i;
 
 /* ---------- polarity: does the client want it, or not want it? ---------- */
 const NEG = /\b(?:don'?t|dont|do not|doesn'?t|shouldn'?t|mustn'?t|isn'?t|aren'?t|won'?t|can'?t|cannot|wouldn'?t|never|no|not|avoid|remove|delete|drop|omit|exclude|abandon|get rid of|leave out|without|hate|dislike|skip|nothing|nahi|nahin|nhi|mat)\b/gi;
@@ -88,6 +102,10 @@ export function extractPrefs(text: string, msgId: string): Record<string, PrefHi
   const add = (key: string, label: string, start: number, end: number) => {
     const p = polarity(text, start, end);
     if (p.kind === "skip") return;
+    if (p.kind === "avoid" && key === "features") {
+      const sentence = text.slice(clauseStart(text, start)).split(/[.!?\n]/)[0];
+      if (DEFER.test(sentence)) label = `${label} (later phase)`;
+    }
     const hit = (out[key] ||= { likes: [], avoids: [] });
     const list = p.kind === "avoid" ? hit.avoids : hit.likes;
     const other = p.kind === "avoid" ? hit.likes : hit.avoids;
@@ -168,7 +186,7 @@ export function extractWording(text: string, masked: { text: string; quoted: Quo
 }
 
 /* ---------- catch-all: any other explicit requirement, kept exactly as the client wrote it ---------- */
-const REQ_CUE = /\b(?:want|wants|need|needs|must|should|require[sd]?|please|pls|make sure|ensure|add|include|keep|use|put|show|display|chahiye|chahie|karna|rakhna|dena|do not|don'?t|never|avoid)\b/i;
+const REQ_CUE = /\b(?:want|wants|need|needs|must|should|require[sd]?|please|pls|make sure|ensure|add|include|keep|use|put|show|display|chahiye|chahie|karna|rakhna|dena|do not|don'?t|never|avoid|make|reduce|increase|change|changing|try|remove|replace|resize|swap|update|move|shrink|enlarge|tweak|adjust)\b/i; // edit verbs: revision feedback ("reduce the size of the icon") is a requirement too
 
 export function extractOther(masked: string, text: string, msgId: string, used: Span[]): Record<string, PrefHit> {
   const likes: Pref[] = [];

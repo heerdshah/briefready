@@ -90,6 +90,15 @@ SUPPORTED_LANGUAGE_CODES = {"auto", "en", "hinglish", "hi", "mr", "ta", "gu", "e
 
 
 class AudioServiceTests(unittest.TestCase):
+    def setUp(self) -> None:
+        from audio_service import translator as _tr
+
+        _tr._REMOTE_CACHE.clear()  # remote-translator answers are cached per process; tests mock them per test
+        # these tests exercise the full multi-pass pipeline; the single-pass route has FastSinglePassTests
+        env = patch.dict("os.environ", {"BRIEFREADY_FAST_AUDIO": "0"})
+        env.start()
+        self.addCleanup(env.stop)
+
     def test_health_and_recorder_page(self) -> None:
         health = _asgi_request("GET", "/api/audio/health")
         self.assertEqual(health.status_code, 200)
@@ -3443,6 +3452,49 @@ class HinglishBriefTranslationTests(unittest.TestCase):
         self.assertEqual(fix("Mujhe 3 din mein chahiye", "I want it in 3 days"), "I want it within 3 days")
         self.assertEqual(fix("prices badalte rehte hain", "prices are subject to change"), "prices keep changing")
         self.assertEqual(fix("x", "send it the day before tomorrow"), "send it before the day after tomorrow")
+
+
+class FastSinglePassTests(unittest.TestCase):
+    """The one-pass Whisper route for English/Hindi/Hinglish and its fallbacks (fake model, no audio decoding)."""
+
+    @staticmethod
+    def _model(language: str, prob: float, text: str, all_probs=None):
+        calls: list[dict] = []
+
+        class _Model:
+            def transcribe(self, audio, **kwargs):
+                calls.append(kwargs)
+                info = SimpleNamespace(language=language, language_probability=prob, all_language_probs=all_probs or [(language, prob)])
+                return iter([SimpleNamespace(text=text)]), info
+
+        return _Model(), calls
+
+    def test_hindi_returns_after_one_translate_pass(self) -> None:
+        from audio_service.router import _fast_single_pass
+
+        model, calls = self._model("hi", 0.72, "Friends, the Instagram posts are overall good. Keep the colours the same.")
+        result, detection = _fast_single_pass(model, None, "x.mp3", None)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["task"], "translate")
+        self.assertEqual(calls[0]["beam_size"], 3)
+        self.assertEqual(result["verification_method"], "whisper_single_pass")
+        self.assertTrue(result["transcript"].startswith("The Instagram posts"))
+        self.assertEqual(detection[0], "hi")
+
+    def test_other_languages_fall_back_with_detection(self) -> None:
+        from audio_service.router import _fast_single_pass
+
+        for lang, probs in (("ta", None), ("hi", [("hi", 0.6), ("mr", 0.3)]), ("en", [("en", 0.55), ("es", 0.4)])):
+            model, _ = self._model(lang, (probs or [(lang, 0.9)])[0][1], "Some words that would be returned here.", probs)
+            result, detection = _fast_single_pass(model, None, "x.mp3", None)
+            self.assertIsNone(result, lang)
+            self.assertEqual(detection[0], lang)
+
+    def test_non_english_output_is_rejected(self) -> None:
+        from audio_service.router import _fast_single_pass
+
+        model, _ = self._model("hi", 0.9, "मुझे एक वेबसाइट चाहिए अपने बिज़नेस के लिए")
+        self.assertIsNone(_fast_single_pass(model, None, "x.mp3", None)[0])
 
 
 if __name__ == "__main__":

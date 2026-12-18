@@ -1745,7 +1745,28 @@ _CHINESE_OFFLINE_PHRASES: list[tuple[str, str]] = [
 ]
 
 
+# Remote answers for the same text are cached: one audio clip asks Google/MyMemory the same sentence up to three times
+# (primary, Check 2 and the cross-check re-run), which cost ~2.5 s per Hinglish clip. Failures are not cached.
+_REMOTE_CACHE: dict[tuple, str] = {}
+_REMOTE_CACHE_MAX = 256
+
+
+def _cached_remote(key: tuple, fn: Callable[[], str | None]) -> str | None:
+    if key in _REMOTE_CACHE:
+        return _REMOTE_CACHE[key]
+    out = fn()
+    if out:
+        if len(_REMOTE_CACHE) >= _REMOTE_CACHE_MAX:
+            _REMOTE_CACHE.pop(next(iter(_REMOTE_CACHE)))
+        _REMOTE_CACHE[key] = out
+    return out
+
+
 def _try_mymemory_translate(text: str, source_code: str, detected_script: str | None) -> str | None:
+    return _cached_remote(("mymemory", text, source_code, detected_script), lambda: _try_mymemory_translate_uncached(text, source_code, detected_script))
+
+
+def _try_mymemory_translate_uncached(text: str, source_code: str, detected_script: str | None) -> str | None:
     """Free secondary translator (deep_translator.MyMemoryTranslator) when GoogleTranslator is rate-limited."""
     if MyMemoryTranslator is None:
         return None
@@ -1784,6 +1805,10 @@ def _try_mymemory_translate(text: str, source_code: str, detected_script: str | 
 
 def _try_google_gtx_translate(text: str, source_code: str) -> str | None:
     """Fast HTTP fallback when deep_translator's Google scrape hits HTTP 429 rate limits."""
+    return _cached_remote(("gtx", text, source_code), lambda: _try_google_gtx_translate_uncached(text, source_code))
+
+
+def _try_google_gtx_translate_uncached(text: str, source_code: str) -> str | None:
     sl = source_code if source_code and source_code != "auto" else "auto"
     url = (
         "https://translate.googleapis.com/translate_a/single?client=gtx"

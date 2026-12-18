@@ -927,6 +927,15 @@ def _run_whisper_translate(
     return tr_unsan, clean_whisper_translation(tr_unsan)
 
 
+def _audio_translation_covers_more(audio_translation: str, text_translation: str) -> bool:
+    """True when Whisper's translation of the audio says clearly more than the translation of the transcript."""
+    audio_words = len(re.findall(r"[A-Za-z']+", audio_translation or ""))
+    text_words = len(re.findall(r"[A-Za-z']+", text_translation or ""))
+    audio_sentences = len([s for s in re.split(r"[.!?]+", audio_translation or "") if len(s.split()) >= 3])
+    text_sentences = len([s for s in re.split(r"[.!?]+", text_translation or "") if len(s.split()) >= 3])
+    return audio_words >= text_words * 1.3 and audio_words - text_words >= 8 and audio_sentences > text_sentences
+
+
 def _should_whisper_translate_hindi_audio(
     raw_text: str,
     segments: list,
@@ -1201,6 +1210,79 @@ def _clean_english_decode(model, audio_array, filename: str):
     return segments, clean_english_transcript(text)
 
 
+# One Whisper pass that detects the language and translates to English at once. On the real clips (CPU, small int8)
+# it took ~10 s for English, Hindi and Hinglish, against 23-28 s for the multi-pass pipeline, and kept the same facts.
+# Beam 3: beam 1 turned hindi.mp3's "don't spend too much" into "I need something very expensive".
+# Other languages (Marathi, Tamil, Gujarati, Spanish, French, Chinese) still take the full pipeline, which reuses this
+# pass's language detection. BRIEFREADY_FAST_AUDIO=0 restores the full pipeline for every language.
+_FAST_AUDIO_LANGUAGES = frozenset({"en", "hi"})
+_FAST_AUDIO_BEAM = 3
+# A descriptive hint: with the bare vocabulary list, hindi.mp3 lost "the budget is tight, so don't spend too much".
+_FAST_AUDIO_PROMPT = "Client project brief: website, logo, Instagram posts, budget, deadline, colours, layout, pages."
+
+
+def _fast_audio_enabled() -> bool:
+    return os.getenv("BRIEFREADY_FAST_AUDIO", "1") != "0"
+
+
+def _fast_single_pass(model, audio_array, filename: str, forced_language: str | None):
+    """Returns (response_or_None, detection_or_None). Falls back (None) whenever the single pass is not trustworthy."""
+    try:
+        seg_iter, info = model.transcribe(
+            audio_array,
+            task="translate",
+            language=forced_language,
+            beam_size=_FAST_AUDIO_BEAM,
+            best_of=_FAST_AUDIO_BEAM,
+            temperature=0.0,
+            vad_filter=True,
+            vad_parameters=_VAD_PARAMETERS,
+            condition_on_previous_text=False,
+            initial_prompt=_FAST_AUDIO_PROMPT,
+            no_repeat_ngram_size=3,
+            without_timestamps=False,
+        )
+    except TypeError:
+        return None, None
+    lang = (getattr(info, "language", None) or "").lower() or None
+    prob = float(getattr(info, "language_probability", 0.0) or 0.0)
+    all_probs = [((c or "").lower(), float(p or 0.0)) for c, p in (getattr(info, "all_language_probs", None) or [])]
+    detection = (lang, prob, all_probs)
+    probs = dict(all_probs)
+    if lang not in _FAST_AUDIO_LANGUAGES:
+        return None, detection  # segments are lazy: nothing was decoded yet
+    if lang == "hi" and forced_language is None and probs.get("mr", 0.0) >= 0.15:
+        return None, detection  # Marathi is often ranked as Hindi; let the Marathi-aware pipeline decide
+    if lang == "en" and (prob < 0.6 or any(c in ("es", "fr") and p >= 0.15 for c, p in all_probs)):
+        return None, detection
+    segments = list(seg_iter)
+    unsanitized = " ".join(seg.text.strip() for seg in segments if seg.text and seg.text.strip())
+    if lang == "en":
+        transcript = clean_english_transcript(unsanitized)
+    else:
+        transcript = sanitize_text_output(reconcile_hindi_audio_translation(clean_whisper_translation(unsanitized), ""))
+        # "yaar, ..." comes back as "Friends, ..." / "Dude, ...": a filler, not an addressee
+        transcript = re.sub(r"^(?:Friends?|Dude|Bro|Buddy|Brother),\s+(\w)", lambda m: m.group(1).upper(), transcript)
+    if (
+        len(transcript.split()) < 3
+        or _is_degenerate_decode(unsanitized, transcript)
+        or detect_script(transcript, allow_extended_latin=False) is not None
+        or (lang == "en" and english_transcript_has_foreign_cues(transcript))
+    ):
+        logger.info("[briefready-audio] file=%s single pass rejected lang=%s raw=%r", filename, lang, unsanitized)
+        return None, detection
+    logger.info("[briefready-audio] file=%s single pass lang=%s prob=%.3f transcript=%r", filename, lang, prob, transcript)
+    return {
+        "transcript": transcript,
+        "original_text": transcript,
+        "original_transcript": transcript,
+        "detected_language": lang,
+        "translation_applied": lang != "en",
+        "verification_method": "whisper_single_pass",
+        "quality_flags": [],
+    }, detection
+
+
 def _native_transcript_untranslatable(source_text: str, english_text: str, language: str | None) -> bool:
     """A native-script transcript Google cannot translate cleanly is garbled speech recognition (hinglish.mp3 came back
     half Devanagari), so the English shown for it came from elsewhere and the original must not be trusted."""
@@ -1324,7 +1406,20 @@ async def transcribe_audio(
         if spec.code == "en":
             return _english_response(_decode_english_segments(model, audio_array), filename, 1.0)
         precomputed_detection = None
-        if spec.code == "auto":
+        fast_detection = None
+        if is_real_primary and _fast_audio_enabled() and profile["supports_translate"] and spec.code in ("auto", "hinglish", "hi"):
+            fast_result, fast_detection = _fast_single_pass(
+                model, audio_array, filename, None if spec.code == "auto" else "hi"
+            )
+            if fast_result is not None:
+                return fast_result
+        if spec.code == "auto" and fast_detection and fast_detection[0] and fast_detection[0] != "en":
+            # the single pass already ran Whisper's language detection; do not pay for a second one
+            raw_top, raw_prob, raw_all = fast_detection
+            top_lang, top_prob = _prefer_non_english_candidate(raw_top, raw_prob, raw_all)
+            top_lang, top_prob = _restrict_to_supported_language(top_lang, top_prob, raw_all)
+            precomputed_detection = (top_lang, top_prob, raw_all)
+        elif spec.code == "auto":
             english_result, precomputed_detection = _auto_english_first_pass(model, audio_array, filename)
             if english_result is not None:
                 return english_result
@@ -2002,7 +2097,16 @@ async def transcribe_audio(
                     cleaned["translated_text"],
                     sec_candidate,
                 )
-                if _mean_logprob(segments_list) < -0.75:
+                if _audio_translation_covers_more(sec_candidate, cleaned["translated_text"]):
+                    # The native transcript lost part of the speech (hinglish.mp3 dropped its last two sentences);
+                    # Whisper translated the audio itself, so its version is the complete one.
+                    cleaned = {
+                        **cleaned,
+                        "translated_text": sec_candidate,
+                        "translation_applied": True,
+                        "verification_method": "cross_check_audio_coverage",
+                    }
+                elif _mean_logprob(segments_list) < -0.75:
                     cleaned = {
                         **cleaned,
                         "translated_text": sec_candidate,
