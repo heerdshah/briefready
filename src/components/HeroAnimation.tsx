@@ -10,9 +10,8 @@
  *  6900    wordmark glides up; tagline, text-message bubble and paste line arrive
  *
  * Setup
- *  1. Put the display font at /public/fonts/BootzyTM.woff2 (see globals.css).
- *  2. Import "./globals.css" in app/layout.tsx.
- *  3. <HeroAnimation onEnter={(brief) => ...} />
+ *  1. Import "./globals.css" in app/layout.tsx.
+ *  2. <HeroAnimation onEnter={(brief) => ...} />
  *
  * Needs: framer-motion, tailwindcss. Colors come from CSS variables in globals.css.
  */

@@ -3,7 +3,6 @@
  * Legacy local accounts live in this browser's localStorage until login/session/account settings are migrated.
  */
 import { clearCloudUserCache, flushCloudSaves } from "./cloudStorage";
-import { clearUserReminderTimingPref } from "./reminders";
 import { clearUserData } from "./storage";
 import { supabase } from "./supabase";
 
@@ -410,7 +409,7 @@ export async function deleteSupabaseAccount(username: string, password: string):
     return { ok: false, error: "Demo accounts cannot delete a Supabase account." };
   }
 
-  const apiBase = ((import.meta as unknown as { env?: { VITE_API_URL?: string } }).env?.VITE_API_URL ?? "")
+  const apiBase = (import.meta.env.VITE_API_URL ?? "")
     .trim()
     .replace(/\/+$/, "");
   if (!apiBase) {
@@ -478,7 +477,6 @@ export async function deleteSupabaseAccount(username: string, password: string):
     // Only clear per-user cached state AFTER backend confirms deletion.
     clearUserData(username);
     clearCloudUserCache(verifiedUid, username);
-    clearUserReminderTimingPref(verifiedUid);
     setCurrent(null);
 
     try {

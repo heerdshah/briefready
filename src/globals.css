@@ -1,14 +1,5 @@
 @import "tailwindcss";
 
-/* BOOTZY TM: drop BootzyTM.woff2 (and optionally .ttf) into /public/fonts/ */
-@font-face {
-  font-family: "Bootzy TM";
-  src: url("/fonts/BootzyTM.woff2") format("woff2"), url("/fonts/BootzyTM.ttf") format("truetype");
-  font-weight: 100 900;
-  font-style: normal;
-  font-display: swap;
-}
-
 :root {
   --br-cream: #f5f3ee;
   --br-ink: #141413;
@@ -27,7 +18,7 @@
   --br-on-ink: #ffffff;       /* text/icons sitting on an ink-coloured button */
   --br-nav-edge-rgb: 228, 224, 216;
 
-  --font-display: "Bootzy TM", "Plus Jakarta Sans", "Inter", sans-serif;
+  --font-display: "Plus Jakarta Sans", "Inter", sans-serif;
   --font-body: "Plus Jakarta Sans", "Inter", sans-serif;
 
   /* transitions.dev motion-token scale */
@@ -335,3 +326,78 @@ mark.br-mark-reveal {
 @keyframes br-page-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 .br-canvas main { animation: br-page-in 0.45s cubic-bezier(0.22, 1, 0.36, 1) both; }
 @media (prefers-reduced-motion: reduce) { .br-canvas main { animation: none; } }
+
+/* BriefReady Wrapped: black sidebar button with continuously rotating soft-colour border */
+@keyframes br-wrapped-orbit {
+  from { transform: translate(-50%, -50%) rotate(0deg); }
+  to { transform: translate(-50%, -50%) rotate(360deg); }
+}
+.br-wrapped-btn {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: 16px;
+  padding: 2px;
+  background: rgba(242, 100, 48, 0.35);
+  color: #ffffff;
+  transition: transform var(--duration-quick) var(--ease-smooth-out);
+}
+.br-wrapped-btn::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 260%;
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%) rotate(0deg);
+  background: conic-gradient(
+    from 0deg,
+    #f26430 0deg,
+    #f69454 68deg,
+    #e5b887 132deg,
+    #9d7fea 205deg,
+    #6fb27c 280deg,
+    #f26430 360deg
+  );
+  animation: br-wrapped-orbit 5.2s var(--ease-linear) infinite;
+  z-index: -2;
+  pointer-events: none;
+}
+.br-wrapped-btn::after {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  border-radius: 14px;
+  background: #0d0d0c;
+  z-index: -1;
+  pointer-events: none;
+  transition: background-color var(--duration-quick) var(--ease-smooth-out);
+}
+.br-wrapped-btn:hover::after {
+  background: #171715;
+}
+.br-wrapped-btn:active {
+  transform: scale(0.985);
+}
+
+/* BriefReady Wrapped full-screen soft atmospheric wash (light editorial canvas + dark-mode parity) */
+.br-wrapped-backdrop {
+  background-color: var(--br-cream);
+  background-image:
+    radial-gradient(62% 52% at 18% 18%, rgba(246, 148, 84, 0.16), transparent 72%),
+    radial-gradient(54% 48% at 86% 22%, rgba(157, 127, 234, 0.13), transparent 70%),
+    radial-gradient(50% 44% at 62% 88%, rgba(111, 178, 124, 0.09), transparent 72%);
+}
+:root[data-theme="dark"] .br-wrapped-backdrop {
+  background-image:
+    radial-gradient(62% 52% at 18% 18%, rgba(246, 148, 84, 0.1), transparent 72%),
+    radial-gradient(54% 48% at 86% 22%, rgba(157, 127, 234, 0.1), transparent 70%),
+    radial-gradient(50% 44% at 62% 88%, rgba(111, 178, 124, 0.07), transparent 72%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .br-wrapped-btn,
+  .br-wrapped-btn::after { transition: none !important; }
+  .br-wrapped-btn::before { animation: none !important; }
+  .br-wrapped-btn:active { transform: none; }
+}

@@ -23,10 +23,12 @@ export default function Landing({
   onEnter,
   onAuthed,
   authFocus,
+  prefillEmail = "",
 }: {
   onEnter: (brief: string) => void;
   onAuthed: (user: string, source: AuthSource) => void;
   authFocus: number;
+  prefillEmail?: string;
 }) {
   const [authOpen, setAuthOpen] = useState(false);
   // Anything that sends a visitor to sign in ("Explore workspace", "Open workspace") bumps authFocus and pops the box up.
@@ -110,7 +112,7 @@ export default function Landing({
               exit={{ opacity: 0, scale: 0.96, y: 12 }}
               transition={{ type: "spring", stiffness: 300, damping: 26 }}
             >
-              <AuthCard onSuccess={onAuthed} focusKey={authFocus} />
+              <AuthCard onSuccess={onAuthed} focusKey={authFocus} prefillEmail={prefillEmail} />
               <button
                 type="button"
                 onClick={() => setAuthOpen(false)}

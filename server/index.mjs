@@ -19,7 +19,7 @@
 import http from "node:http";
 import { fileURLToPath } from "node:url";
 import { AccountDeleteError, deleteSupabaseAccountByToken } from "./account.mjs";
-import { ReminderSyncError, syncRemindersForUser } from "./reminders.mjs";
+import { ReminderSyncError, syncBriefDeadlineRemindersForUser } from "./reminders.mjs";
 
 export const CORE_IDS = [
   "deliverable", "deadline", "meeting_schedule", "pages", "features", "budget", "pricing_inquiry",
@@ -367,9 +367,10 @@ export function createApp(cfg) {
           return send(res, e.status === 413 ? 413 : 400, { error: e.status === 413 ? "payload_too_large" : "invalid_json" });
         }
         try {
-          const out = await syncRemindersForUser({
+          const out = await syncBriefDeadlineRemindersForUser({
             token,
-            taskIds: body?.taskIds,
+            briefIds: body?.briefIds,
+            briefDeadlines: body?.briefDeadlines,
             cfg,
             fetch: cfg.fetch,
             now: cfg.now,

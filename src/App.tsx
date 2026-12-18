@@ -1,8 +1,8 @@
 import { MotionConfig } from "framer-motion";
-import { useCallback, useEffect, useState } from "react";
-import AccountPage from "./components/AccountPage";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import Landing from "./components/Landing";
-import Workspace from "./components/workspace/Workspace";
+const AccountPage = lazy(() => import("./components/AccountPage"));
+const Workspace = lazy(() => import("./components/workspace/Workspace"));
 import {
   displayNameForSupabaseUser,
   getUser,
@@ -12,7 +12,9 @@ import {
   type AuthSource,
   type SignOutResult,
 } from "./lib/auth";
-import { supabase } from "./lib/supabase";
+import VerificationDialog from "./components/VerificationDialog";
+import { supabase, verificationOutcome, type VerificationOutcome } from "./lib/supabase";
+import type { AuthChangeEvent, Session as SupabaseSession } from "@supabase/supabase-js";
 
 type View = "home" | "workspace" | "account";
 const read = (): View => {
@@ -27,7 +29,9 @@ export default function App() {
   const [seed, setSeed] = useState("");
   const [pending, setPending] = useState("");   // a pasted message waiting for the visitor to sign in
   const [authFocus, setAuthFocus] = useState(0); // bumps whenever something sends the visitor to the sign-in box
+  const [verification, setVerification] = useState<VerificationOutcome | null>(verificationOutcome);
   const user = auth?.user ?? null;
+  const prefillEmail = verificationOutcome?.status === "verified" ? verificationOutcome.email : "";
 
   useEffect(() => {
     const on = () => { setView(read()); window.scrollTo(0, 0); };
@@ -38,7 +42,7 @@ export default function App() {
   useEffect(() => {
     let active = true;
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event: AuthChangeEvent, session: SupabaseSession | null) => {
       if (!active) return;
       if (session?.user) {
         setAuth({ user: displayNameForSupabaseUser(session.user), source: "supabase" });
@@ -134,6 +138,11 @@ export default function App() {
     if (window.location.hash.startsWith("#/workspace")) window.scrollTo({ top: 0, behavior: "smooth" });
     else window.location.hash = "#/workspace";
   }, []);
+  const closeVerification = useCallback(() => setVerification(null), []);
+  const continueToSignIn = useCallback(() => {
+    setVerification(null);
+    setAuthFocus((n) => n + 1); // opens the sign-in box
+  }, []);
   const toAccount = useCallback(() => { window.location.hash = "#/account"; }, []);
 
   if (!authReady) {
@@ -149,29 +158,38 @@ export default function App() {
 
   return (
     <MotionConfig reducedMotion="user">
-      {user && view === "account" ? (
-        <AccountPage
-          user={user}
-          authSource={auth?.source ?? "demo"}
-          onHome={toWorkspace}
-          onWorkspace={toWorkspace}
-          onSignOut={out}
-          onAccountDeleted={handleAccountDeleted}
-          onUserChanged={(name) => setAuth((prev) => (prev ? { ...prev, user: name } : prev))}
-        />
-      ) : user ? (
-        <Workspace
-          key={`${user}:${auth?.source ?? "demo"}`}
-          user={user}
-          authSource={auth?.source ?? "demo"}
-          seed={seed}
-          onSeedUsed={() => setSeed("")}
-          onHome={toWorkspace}
-          onAccount={toAccount}
-        />
-      ) : (
-        <Landing onEnter={open} onAuthed={authed} authFocus={authFocus} />
-      )}
+      <Suspense
+        fallback={
+          <div className="br-canvas grid min-h-screen place-items-center px-5" role="status" aria-live="polite">
+            <p className="text-[13.5px] text-[color:var(--br-ink)]/55">Loading...</p>
+          </div>
+        }
+      >
+        {user && view === "account" ? (
+          <AccountPage
+            user={user}
+            authSource={auth?.source ?? "demo"}
+            onHome={toWorkspace}
+            onWorkspace={toWorkspace}
+            onSignOut={out}
+            onAccountDeleted={handleAccountDeleted}
+            onUserChanged={(name) => setAuth((prev) => (prev ? { ...prev, user: name } : prev))}
+          />
+        ) : user ? (
+          <Workspace
+            key={`${user}:${auth?.source ?? "demo"}`}
+            user={user}
+            authSource={auth?.source ?? "demo"}
+            seed={seed}
+            onSeedUsed={() => setSeed("")}
+            onHome={toWorkspace}
+            onAccount={toAccount}
+          />
+        ) : (
+          <Landing onEnter={open} onAuthed={authed} authFocus={authFocus} prefillEmail={prefillEmail} />
+        )}
+      </Suspense>
+      <VerificationDialog outcome={verification} onContinue={continueToSignIn} onClose={closeVerification} />
     </MotionConfig>
   );
 }

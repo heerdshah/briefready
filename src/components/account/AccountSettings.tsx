@@ -11,23 +11,20 @@ import {
   USERNAME_RE,
   type AuthSource,
 } from "../../lib/auth";
+import {
+  getEmailReminderPreferenceCloud,
+  resetBriefReminderSyncState,
+  setEmailReminderPreferenceCloud,
+  syncAllBriefRemindersCloud,
+  type EmailReminderPreference,
+} from "../../lib/briefReminders";
+import { fetchHistoryAndTrashCloud } from "../../lib/cloudStorage";
 import { DUR, EASE_SMOOTH } from "../../lib/motion";
-import {
-  detectBrowserTimeZone,
-  TIMING_LABELS,
-  timezoneOptions,
-  type DefaultReminderTiming,
-} from "../../lib/reminderMath";
-import {
-  saveReminderPreferences,
-  type ReminderPreferences,
-  type TaskReminder,
-} from "../../lib/reminders";
-import { clearUserData, hasUserData, moveUserData } from "../../lib/storage";
+import { clearUserData, hasUserData, moveUserData, type HistoryItem } from "../../lib/storage";
 import { getTheme, setTheme, type Theme } from "../../lib/theme";
 import { BOX, FIELD, PILL, PILL_SOLID } from "./bits";
 
-type Panel = "username" | "password" | "reminders" | "delete" | null;
+type Panel = "username" | "password" | "delete" | null;
 
 function Row({ title, hint, action, children }: { title: string; hint: string; action?: ReactNode; children?: ReactNode }) {
   return (
@@ -73,16 +70,16 @@ const Err = ({ text }: { text: string }) =>
 export default function AccountSettings({
   user,
   authSource,
-  reminderPrefs,
-  onReminderPrefsChange,
+  briefs,
+  briefsLoading = false,
   onUserChanged,
   onAccountDeleted,
   notify,
 }: {
   user: string;
   authSource: AuthSource;
-  reminderPrefs?: ReminderPreferences;
-  onReminderPrefsChange?: (prefs: ReminderPreferences, remindersByTask?: Record<string, TaskReminder>) => void;
+  briefs?: HistoryItem[];
+  briefsLoading?: boolean;
   onUserChanged: (name: string) => void;
   onAccountDeleted: () => void;
   notify: (msg: string) => void;
@@ -92,6 +89,91 @@ export default function AccountSettings({
   const [panel, setPanel] = useState<Panel>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [reminderPref, setReminderPref] = useState<EmailReminderPreference>({
+    emailRemindersEnabled: false,
+    timezone: "UTC",
+    defaultTiming: "auto",
+  });
+  const [prefLoading, setPrefLoading] = useState<boolean>(() => isSupabase);
+  const [prefSaving, setPrefSaving] = useState(false);
+  const [prefErr, setPrefErr] = useState("");
+
+  useEffect(() => {
+    if (!isSupabase) {
+      setPrefLoading(false);
+      setPrefErr("");
+      setReminderPref({ emailRemindersEnabled: false, timezone: "UTC", defaultTiming: "auto" });
+      return;
+    }
+    let cancelled = false;
+    setPrefLoading(true);
+    setPrefErr("");
+    (async () => {
+      try {
+        const res = await getEmailReminderPreferenceCloud();
+        if (cancelled) return;
+        if (!res.ok) {
+          setPrefErr(res.error);
+          return;
+        }
+        setReminderPref(res.data);
+      } catch {
+        if (cancelled) return;
+        setPrefErr("Could not load email deadline reminder preference.");
+      } finally {
+        if (!cancelled) setPrefLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isSupabase, user]);
+
+  const toggleEmailReminders = async () => {
+    if (!isSupabase || prefLoading || prefSaving) return;
+    const nextEnabled = !reminderPref.emailRemindersEnabled;
+    setPrefErr("");
+    setPrefSaving(true);
+    try {
+      const res = await setEmailReminderPreferenceCloud(nextEnabled, reminderPref.timezone);
+      if (!res.ok) {
+        setPrefErr(res.error);
+        return;
+      }
+      setReminderPref(res.data);
+
+      let activeBriefs = briefs;
+      if (activeBriefs === undefined || briefsLoading) {
+        const histRes = await fetchHistoryAndTrashCloud(user);
+        if (!histRes.ok) {
+          setPrefErr(
+            nextEnabled
+              ? "Preference saved, but existing briefs could not be loaded to schedule reminders right now."
+              : "Preference saved, but existing reminders could not be synced right now.",
+          );
+          return;
+        }
+        activeBriefs = histRes.data.history;
+      }
+
+      resetBriefReminderSyncState();
+      const syncRes = await syncAllBriefRemindersCloud(activeBriefs, { force: true });
+      if (!syncRes.ok) {
+        if (syncRes.code === "api_not_configured" && nextEnabled) {
+          setPrefErr("Preference saved, but reminder server URL (VITE_API_URL) is not configured.");
+        } else if (syncRes.code !== "api_not_configured") {
+          setPrefErr("Preference saved, but reminder scheduling could not sync right now. Try saving or reopening a brief later.");
+        }
+        return;
+      }
+
+      notify(`Email deadline reminders turned ${res.data.emailRemindersEnabled ? "on" : "off"}`);
+    } catch {
+      setPrefErr("Could not update email deadline reminder preference. Please try again.");
+    } finally {
+      setPrefSaving(false);
+    }
+  };
 
   const [newName, setNewName] = useState("");
   const [pwForName, setPwForName] = useState("");
@@ -100,25 +182,10 @@ export default function AccountSettings({
   const [nextPw2, setNextPw2] = useState("");
   const [pwForDelete, setPwForDelete] = useState("");
   const [sure, setSure] = useState(false);
-  const [emailEnabled, setEmailEnabled] = useState(reminderPrefs?.emailRemindersEnabled ?? false);
-  const [remZone, setRemZone] = useState(reminderPrefs?.timezone ?? detectBrowserTimeZone());
-  const [remTiming, setRemTiming] = useState<DefaultReminderTiming>(reminderPrefs?.defaultTiming ?? "auto");
-
-  useEffect(() => {
-    if (!reminderPrefs) return;
-    setEmailEnabled(reminderPrefs.emailRemindersEnabled);
-    setRemZone(reminderPrefs.timezone);
-    setRemTiming(reminderPrefs.defaultTiming);
-  }, [reminderPrefs]);
 
   const toggle = (p: Exclude<Panel, null>) => {
     setErr("");
     setNewName(""); setPwForName(""); setCurPw(""); setNextPw(""); setNextPw2(""); setPwForDelete(""); setSure(false);
-    if (p === "reminders" && reminderPrefs) {
-      setEmailEnabled(reminderPrefs.emailRemindersEnabled);
-      setRemZone(reminderPrefs.timezone);
-      setRemTiming(reminderPrefs.defaultTiming);
-    }
     setPanel((cur) => (cur === p ? null : p));
   };
   const pick = (t: Theme) => { setThemeState(t); setTheme(t); };
@@ -177,25 +244,6 @@ export default function AccountSettings({
     if (!r.ok) { setErr(r.error); return; }
     setPanel(null);
     notify("Password changed");
-  };
-
-  const submitReminders = async (e: FormEvent) => {
-    e.preventDefault();
-    setErr("");
-    setBusy(true);
-    const res = await saveReminderPreferences(user, authSource, {
-      emailRemindersEnabled: emailEnabled,
-      timezone: remZone,
-      defaultTiming: remTiming,
-    });
-    setBusy(false);
-    if (!res.ok) {
-      setErr(res.error);
-      return;
-    }
-    onReminderPrefsChange?.(res.data.preferences, res.data.remindersByTask);
-    setPanel(null);
-    notify(res.data.warning ?? "Deadline reminder settings saved");
   };
 
   const submitDelete = async (e: FormEvent) => {
@@ -282,6 +330,46 @@ export default function AccountSettings({
         </Row>
 
         <Row
+          title="Email deadline reminders"
+          hint={
+            !isSupabase
+              ? "Sign in with a cloud account to receive email reminders for detected brief deadlines."
+              : reminderPref.emailRemindersEnabled
+                ? "On — automatic email reminders are sent before detected deadlines in active briefs."
+                : "Off by default — turn on to receive automatic email reminders before detected brief deadlines."
+          }
+          action={
+            <button
+              type="button"
+              role="switch"
+              aria-checked={isSupabase ? reminderPref.emailRemindersEnabled : false}
+              aria-label="Email deadline reminders"
+              aria-busy={prefLoading || prefSaving || undefined}
+              disabled={!isSupabase || prefLoading || prefSaving}
+              onClick={() => void toggleEmailReminders()}
+              className={`relative h-7 w-12 shrink-0 rounded-full transition-colors duration-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--br-orange)] disabled:cursor-not-allowed disabled:opacity-45 ${
+                isSupabase && reminderPref.emailRemindersEnabled
+                  ? "bg-[#f26430]"
+                  : "bg-[rgba(var(--br-ink-rgb),0.2)]"
+              }`}
+            >
+              <span
+                className={`absolute left-0.5 top-0.5 h-6 w-6 rounded-full bg-white shadow transition-transform duration-300 ease-out ${
+                  isSupabase && reminderPref.emailRemindersEnabled ? "translate-x-5" : "translate-x-0"
+                }`}
+              />
+            </button>
+          }
+        >
+          {isSupabase && (prefLoading || prefSaving) && (
+            <p role="status" className="mt-2 text-[12.5px] font-medium text-[color:var(--br-ink)]/55">
+              {prefSaving ? "Saving reminder preference…" : "Loading reminder preference…"}
+            </p>
+          )}
+          <Err text={prefErr} />
+        </Row>
+
+        <Row
           title="Username"
           hint={`Currently ${user}. Your saved briefs move with it.`}
           action={<button type="button" onClick={() => toggle("username")} aria-expanded={panel === "username"} className={PILL}>{panel === "username" ? "Cancel" : "Change username"}</button>}
@@ -315,77 +403,10 @@ export default function AccountSettings({
         </Row>
 
         <Row
-          title="Deadline reminders"
-          hint={
-            isSupabase
-              ? `${reminderPrefs?.emailRemindersEnabled ? "Email reminders on" : "Email reminders off"} · ${reminderPrefs?.timezone ?? remZone}`
-              : "Email reminders are disabled for demo accounts; local preferences only."
-          }
-          action={
-            <button type="button" onClick={() => toggle("reminders")} aria-expanded={panel === "reminders"} className={PILL}>
-              {panel === "reminders" ? "Cancel" : "Configure"}
-            </button>
-          }
-        >
-          <Drawer open={panel === "reminders"}>
-            <form onSubmit={submitReminders} className="grid max-w-[460px] gap-3.5" noValidate>
-              <div className="flex items-center justify-between gap-4 rounded-2xl border border-[color:var(--br-line)] bg-[color:var(--br-cream)]/45 px-4 py-3">
-                <div className="min-w-0">
-                  <label htmlFor="rem-email-switch" className="block cursor-pointer text-[14.5px] font-bold">Email deadline reminders</label>
-                  <span className="mt-0.5 block text-[12.5px] text-[color:var(--br-ink)]/60">
-                    {isSupabase
-                      ? "Send automated reminders to your verified account email."
-                      : "Stored locally in demo mode without sending emails."}
-                  </span>
-                </div>
-                <button
-                  id="rem-email-switch"
-                  type="button"
-                  role="switch"
-                  aria-checked={emailEnabled}
-                  aria-label="Email deadline reminders"
-                  onClick={() => setEmailEnabled((v) => !v)}
-                  className={`relative h-7 w-12 shrink-0 rounded-full transition-colors duration-300 ${
-                    emailEnabled ? "bg-[#f26430]" : "bg-[rgba(var(--br-ink-rgb),0.2)]"
-                  }`}
-                >
-                  <span className={`absolute left-0.5 top-0.5 h-6 w-6 rounded-full bg-white shadow transition-transform duration-300 ease-out ${emailEnabled ? "translate-x-5" : "translate-x-0"}`} />
-                </button>
-              </div>
-
-              <div>
-                <Label id="rem-tz">Timezone</Label>
-                <select id="rem-tz" className={FIELD} value={remZone} onChange={(e) => setRemZone(e.target.value)}>
-                  {timezoneOptions(remZone).map((tz) => (
-                    <option key={tz} value={tz}>{tz}</option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <Label id="rem-timing">Default reminder timing</Label>
-                <select id="rem-timing" className={FIELD} value={remTiming} onChange={(e) => setRemTiming(e.target.value as DefaultReminderTiming)}>
-                  {(Object.keys(TIMING_LABELS) as DefaultReminderTiming[]).map((k) => (
-                    <option key={k} value={k}>{TIMING_LABELS[k]}</option>
-                  ))}
-                </select>
-              </div>
-
-              <Err text={err} />
-              <div>
-                <button type="submit" disabled={busy} className={PILL_SOLID}>
-                  {busy ? "Saving…" : "Save reminder settings"}
-                </button>
-              </div>
-            </form>
-          </Drawer>
-        </Row>
-
-        <Row
           title="Delete account"
           hint={
             isSupabase
-              ? "Permanently removes your account, profile, saved briefs, and deadline tasks across all devices."
+              ? "Permanently removes your account, profile, and saved briefs across all devices."
               : "Permanently removes your account and every brief saved under it, including Recently deleted."
           }
           action={
@@ -403,7 +424,7 @@ export default function AccountSettings({
             <form onSubmit={submitDelete} className="grid max-w-[460px] gap-3.5" noValidate>
               <p className="text-[14px] leading-relaxed text-[color:var(--br-ink)]/75">
                 {isSupabase
-                  ? "This permanently deletes your account, profile, all saved briefs, Recently deleted items, and deadline tasks. This action cannot be undone. Re-enter your current password to confirm."
+                  ? "This permanently deletes your account, profile, all saved briefs, and Recently deleted items. This action cannot be undone. Re-enter your current password to confirm."
                   : "This cannot be undone. Enter your password to confirm."}
               </p>
               <div><Label id="dp">Current password</Label><input id="dp" type="password" className={FIELD} value={pwForDelete} onChange={(e) => setPwForDelete(e.target.value)} autoComplete="current-password" required /></div>

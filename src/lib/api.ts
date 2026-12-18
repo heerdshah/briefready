@@ -14,7 +14,7 @@ import { redact } from "../engine/redact";
 import type { Masked, ReplyReport, Session } from "../engine/types";
 import { DEFAULT_AUDIO_ENDPOINT } from "../audio/transcribeClient";
 
-const API: string | undefined = (import.meta as unknown as { env?: { VITE_API_URL?: string } }).env?.VITE_API_URL;
+const API: string | undefined = import.meta.env.VITE_API_URL;
 const TRANSLATE_API = DEFAULT_AUDIO_ENDPOINT.replace(/\/transcribe(?=[?#]|$)/, "/translate");
 export const aiEnabled = Boolean(API);
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));

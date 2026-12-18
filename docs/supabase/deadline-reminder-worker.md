@@ -1,14 +1,19 @@
 # Deadline reminder worker
 
 The `deadline-reminder-worker` Supabase Edge Function claims due rows from
-`public.briefready_deadline_reminders`, looks up each owner's Auth email, sends
-through Resend, and writes the result back using the processing token. It does
-not create tasks or reminders. The app creates and synchronizes them through
-the authenticated `/api/reminders/sync` route in `server/index.mjs`.
+`public.briefready_brief_deadline_reminders`, looks up each owner's Auth email,
+sends through Resend, and writes the result back using the processing token.
+Reminders are derived from deadline fields in saved briefs, not from a separate
+manual task list. The authenticated `/api/reminders/sync` route in
+`server/index.mjs` verifies the user and synchronizes parsed brief deadlines.
 
 Signed-in users can enable or disable email reminders in Account >
-Notifications. The preference is stored per user and defaults to disabled.
-The worker only claims due reminders for users who explicitly enable it.
+Notifications. The preference, timezone, and timing rule are stored per user;
+email reminders default to disabled. Automatic timing is two hours before
+deadlines today or tomorrow, and 24 hours before later deadlines. If that
+reminder time has already passed but the deadline is still in the future, the
+reminder is queued immediately. Past deadlines and completed or deleted briefs
+are not emailed.
 
 ## Reminder synchronization server
 
@@ -38,10 +43,12 @@ service-role bearer token accepted by the Edge Function gateway.
 
 ## Deploy and schedule
 
-Deploy only the function; the deadline-reminder schema migration is separate:
+Apply the pending Supabase migrations before deploying the updated function.
+The app and Render server must also be deployed with the same commit:
 
 ```text
 supabase link --project-ref <your-project-ref>
+supabase db push
 supabase functions deploy deadline-reminder-worker
 ```
 
@@ -128,9 +135,13 @@ The worker does not create its own cron job during deployment. Its schedule is
 the separate additive job above. The existing Step 11 trash-cleanup job is
 left untouched.
 
+The new migration cancels pending reminders from the retired manual-task
+feature. It leaves the old task data and table in place; the worker no longer
+claims those rows.
+
 ## Local checks
 
-Run the dependency-free reminder backend tests from the repository root:
+Run the dependency-free reminder tests from the repository root:
 
 ```text
 node --test supabase/functions/deadline-reminder-worker/core.test.mjs server/reminders.test.mjs

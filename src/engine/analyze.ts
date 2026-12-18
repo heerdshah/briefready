@@ -1,6 +1,7 @@
 import { fromAi, type AiFinding } from "./ai";
 import { contextHits, deadlineFromContext, findContextAmbiguities, hasDatePhrase, preferenceTarget, taskPlan } from "./context";
 import { ASSET_RULES, COMPLEX, CORE, CORE_RULES, EXTRA, SUGGEST, TRIGGERS, VAGUE, daysFrom, type Template } from "./lexicon";
+import { applyHinglish } from "./hinglish";
 import { PREF_KEYS, extractOther, extractPrefs, extractWording, mergePrefs, prefValue, sepFor, type PrefHit } from "./prefs";
 import { semanticFeasibility } from "./feasibility";
 import { redact } from "./redact";
@@ -165,7 +166,7 @@ export function analyze(text: string, ai: AiFinding[] = []): Session {
     ...plan.additions.map(blank),
   ];
   const taskHits = contextHits(clean, msgId, plan);
-  const hits: Record<string, Hit> = { ...aiR.hits, ...extractCore(clean, msgId), ...taskHits }; // task-specific wording wins over broad defaults
+  let hits: Record<string, Hit> = { ...aiR.hits, ...extractCore(clean, msgId), ...taskHits }; // task-specific wording wins over broad defaults
   if (hasDatePhrase(clean)) {
     const deadline = deadlineFromContext(clean, msgId);
     if (deadline) hits.deadline = deadline;
@@ -173,10 +174,18 @@ export function analyze(text: string, ai: AiFinding[] = []): Session {
   }
   if (!taskHits.deadline && /\b(?:every|each)\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i.test(clean)) delete hits.deadline;
   if (taskHits.monthly_fee && !/\bbudget\b/i.test(clean)) delete hits.budget;
+  // Hinglish deadlines / who-provides-what, then pull out hedged facts ("shayad kal tak") so they stay unconfirmed
+  const hl = applyHinglish(hits, clean, msgId);
+  hits = hl.hits;
 
   for (const f of fields) {
     const h = hits[f.key];
     if (h) Object.assign(f, { status: "confirmed", value: h.value, quote: h.quote, span: h.span, meta: h.meta, source: "message" });
+    const hd = hl.hedged[f.key];
+    if (hd && !h) Object.assign(f, {
+      status: "unclear", quote: hd.quote, span: hd.span, why: ["Certain"],
+      ask: `You said "${hd.quote}", which sounds tentative. ${f.ask}`, askCasual: `"${hd.quote}": is that fixed, or still open? ${f.askCasual}`,
+    });
   }
   for (const issue of findContextAmbiguities(clean, msgId, plan)) {
     const f = fields.find((candidate) => candidate.key === issue.key);
@@ -191,6 +200,12 @@ export function analyze(text: string, ai: AiFinding[] = []): Session {
   const prefs = mergePrefs(extractPrefs(clean, msgId), extractWording(text, q, msgId), aiR.prefs);
   const used: Span[] = all.flatMap(spansOf);
   Object.values(prefs).forEach((p) => [...p.likes, ...p.avoids].forEach((x) => used.push(x.span)));
+  for (const v of VAGUE) { // a vague phrase is already shown as an "unclear" field, so it is not also an "other requirement"
+    const target = preferenceTarget(v.key, all.map((field) => field.key));
+    const f = target ? all.find((x) => x.key === target) : undefined;
+    if (!f || f.status === "confirmed") continue;
+    for (const re of v.res) { const m = clean.match(re); if (m) { used.push(spanOf(m, msgId)); break; } }
+  }
   const other = extractOther(clean, text, msgId, used);
   if (other.other) prefs.other = mergePrefs({ other: other.other }, prefs.other ? { other: prefs.other } : {}).other;
 
