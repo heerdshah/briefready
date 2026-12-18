@@ -102,11 +102,14 @@ export default function AuthCard({ onSuccess, focusKey, prefillEmail = "" }: { o
       }
       setPassword("");
       setConfirm("");
-      if (res.needsConfirmation) markAwaitingVerification(res.email);
+      if (!res.needsConfirmation) {
+        // Ready at once: App shows the "account created" pop-up and this form switches to sign in.
+        window.dispatchEvent(new CustomEvent("br-account-created", { detail: { email: res.email } }));
+        return;
+      }
+      markAwaitingVerification(res.email);
       setNotice(
-        res.needsConfirmation
-          ? `A verification email has been sent to ${res.email}. Please open it and select the verification link. This page will update automatically once your email address is confirmed.`
-          : `Account created for ${res.email}. You can sign in once email login is enabled.`,
+        `A verification email has been sent to ${res.email}. Please open it and select the verification link. This page will update automatically once your email address is confirmed.`,
       );
       return;
     }

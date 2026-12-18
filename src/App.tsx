@@ -13,6 +13,7 @@ import {
   type SignOutResult,
 } from "./lib/auth";
 import VerificationDialog from "./components/VerificationDialog";
+import { isSigningUp } from "./lib/auth";
 import { supabase, verificationOutcome, type VerificationOutcome } from "./lib/supabase";
 import { announceVerified, awaitingVerificationEmail, clearAwaitingVerification, onVerifiedElsewhere } from "./lib/verificationSignal";
 import type { AuthChangeEvent, Session as SupabaseSession } from "@supabase/supabase-js";
@@ -39,6 +40,17 @@ export default function App() {
     if (verificationOutcome?.status === "verified") announceVerified(verificationOutcome.email);
   }, []);
 
+  // Account created and usable at once: show the pop-up here, then the sign-in form with the email filled in.
+  useEffect(() => {
+    const on = (e: Event) => {
+      const email = (e as CustomEvent<{ email: string }>).detail?.email ?? "";
+      setPrefillEmail(email);
+      setVerification({ status: "verified", email, where: "created" });
+    };
+    window.addEventListener("br-account-created", on);
+    return () => window.removeEventListener("br-account-created", on);
+  }, []);
+
   // The tab that created the account: show "account verified" the moment the link is clicked in another tab.
   useEffect(() => onVerifiedElsewhere(({ email }) => {
     const waiting = awaitingVerificationEmail();
@@ -58,7 +70,7 @@ export default function App() {
     let active = true;
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event: AuthChangeEvent, session: SupabaseSession | null) => {
-      if (!active) return;
+      if (!active || isSigningUp()) return;
       if (session?.user) {
         setAuth({ user: displayNameForSupabaseUser(session.user), source: "supabase" });
         return;

@@ -82,6 +82,10 @@ function readableSignUpError(message: string): string {
 }
 
 /** Registers a new user via Supabase Auth with email, password, and username metadata. */
+let signingUp = false;
+/** True while signUp runs: the app ignores the brief sign-in Supabase reports during it. */
+export const isSigningUp = () => signingUp;
+
 export async function signUp(username: string, email: string, password: string): Promise<SignUpResult> {
   const name = username.trim();
   const mail = email.trim().toLowerCase();
@@ -98,6 +102,7 @@ export async function signUp(username: string, email: string, password: string):
     return { ok: false, error: `Password must be at least ${MIN_PASSWORD} characters.` };
   }
 
+  signingUp = true;
   try {
     const { data, error } = await supabase.auth.signUp({
       email: mail,
@@ -116,6 +121,9 @@ export async function signUp(username: string, email: string, password: string):
     if (!data.user) {
       return { ok: false, error: "Could not create your account. Please try again." };
     }
+    // Account usable at once (email confirmation off): end the automatic session so the visitor
+    // signs in with the credentials they just chose, as the pop-up asks them to.
+    if (data.session) await supabase.auth.signOut({ scope: "local" });
     return {
       ok: true,
       user: name,
@@ -124,6 +132,8 @@ export async function signUp(username: string, email: string, password: string):
     };
   } catch {
     return { ok: false, error: "Could not reach the authentication service. Please check your connection and try again." };
+  } finally {
+    signingUp = false;
   }
 }
 
