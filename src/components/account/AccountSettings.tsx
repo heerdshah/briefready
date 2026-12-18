@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "framer-motion";
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import {
   changePassword,
   changeSupabasePassword,
@@ -11,16 +11,8 @@ import {
   USERNAME_RE,
   type AuthSource,
 } from "../../lib/auth";
-import {
-  getEmailReminderPreferenceCloud,
-  resetBriefReminderSyncState,
-  setEmailReminderPreferenceCloud,
-  syncAllBriefRemindersCloud,
-  type EmailReminderPreference,
-} from "../../lib/briefReminders";
-import { fetchHistoryAndTrashCloud } from "../../lib/cloudStorage";
 import { DUR, EASE_SMOOTH } from "../../lib/motion";
-import { clearUserData, hasUserData, moveUserData, type HistoryItem } from "../../lib/storage";
+import { clearUserData, hasUserData, moveUserData } from "../../lib/storage";
 import { getTheme, setTheme, type Theme } from "../../lib/theme";
 import { BOX, FIELD, PILL, PILL_SOLID } from "./bits";
 
@@ -66,20 +58,16 @@ const Label = ({ id, children }: { id: string; children: ReactNode }) => (
 const Err = ({ text }: { text: string }) =>
   text ? <p role="alert" className="mt-3 rounded-lg bg-[rgba(185,116,27,0.12)] px-3.5 py-2.5 text-[13.5px] font-medium text-[color:var(--br-amber)]">{text}</p> : null;
 
-/** Settings box: theme, username, password, delete account. */
+/** Settings box: theme, username, password, delete account. Email reminders live under Notifications. */
 export default function AccountSettings({
   user,
   authSource,
-  briefs,
-  briefsLoading = false,
   onUserChanged,
   onAccountDeleted,
   notify,
 }: {
   user: string;
   authSource: AuthSource;
-  briefs?: HistoryItem[];
-  briefsLoading?: boolean;
   onUserChanged: (name: string) => void;
   onAccountDeleted: () => void;
   notify: (msg: string) => void;
@@ -89,92 +77,6 @@ export default function AccountSettings({
   const [panel, setPanel] = useState<Panel>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  const [reminderPref, setReminderPref] = useState<EmailReminderPreference>({
-    emailRemindersEnabled: false,
-    timezone: "UTC",
-    defaultTiming: "auto",
-  });
-  const [prefLoading, setPrefLoading] = useState<boolean>(() => isSupabase);
-  const [prefSaving, setPrefSaving] = useState(false);
-  const [prefErr, setPrefErr] = useState("");
-
-  useEffect(() => {
-    if (!isSupabase) {
-      setPrefLoading(false);
-      setPrefErr("");
-      setReminderPref({ emailRemindersEnabled: false, timezone: "UTC", defaultTiming: "auto" });
-      return;
-    }
-    let cancelled = false;
-    setPrefLoading(true);
-    setPrefErr("");
-    (async () => {
-      try {
-        const res = await getEmailReminderPreferenceCloud();
-        if (cancelled) return;
-        if (!res.ok) {
-          setPrefErr(res.error);
-          return;
-        }
-        setReminderPref(res.data);
-      } catch {
-        if (cancelled) return;
-        setPrefErr("Could not load email deadline reminder preference.");
-      } finally {
-        if (!cancelled) setPrefLoading(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [isSupabase, user]);
-
-  const toggleEmailReminders = async () => {
-    if (!isSupabase || prefLoading || prefSaving) return;
-    const nextEnabled = !reminderPref.emailRemindersEnabled;
-    setPrefErr("");
-    setPrefSaving(true);
-    try {
-      const res = await setEmailReminderPreferenceCloud(nextEnabled, reminderPref.timezone);
-      if (!res.ok) {
-        setPrefErr(res.error);
-        return;
-      }
-      setReminderPref(res.data);
-
-      let activeBriefs = briefs;
-      if (activeBriefs === undefined || briefsLoading) {
-        const histRes = await fetchHistoryAndTrashCloud(user);
-        if (!histRes.ok) {
-          setPrefErr(
-            nextEnabled
-              ? "Preference saved, but existing briefs could not be loaded to schedule reminders right now."
-              : "Preference saved, but existing reminders could not be synced right now.",
-          );
-          return;
-        }
-        activeBriefs = histRes.data.history;
-      }
-
-      resetBriefReminderSyncState();
-      const syncRes = await syncAllBriefRemindersCloud(activeBriefs, { force: true });
-      if (!syncRes.ok) {
-        if (syncRes.code === "api_not_configured" && nextEnabled) {
-          setPrefErr("Preference saved, but reminder server URL (VITE_API_URL) is not configured.");
-        } else if (syncRes.code !== "api_not_configured") {
-          setPrefErr("Preference saved, but reminder scheduling could not sync right now. Try saving or reopening a brief later.");
-        }
-        return;
-      }
-
-      notify(`Email deadline reminders turned ${res.data.emailRemindersEnabled ? "on" : "off"}`);
-    } catch {
-      setPrefErr("Could not update email deadline reminder preference. Please try again.");
-    } finally {
-      setPrefSaving(false);
-    }
-  };
-
   const [newName, setNewName] = useState("");
   const [pwForName, setPwForName] = useState("");
   const [curPw, setCurPw] = useState("");
@@ -327,46 +229,6 @@ export default function AccountSettings({
             {themeCard("light", "Light", "Warm cream, the default")}
             {themeCard("dark", "Black", "Easy on the eyes at night")}
           </div>
-        </Row>
-
-        <Row
-          title="Email deadline reminders"
-          hint={
-            !isSupabase
-              ? "Sign in with a cloud account to receive email reminders for detected brief deadlines."
-              : reminderPref.emailRemindersEnabled
-                ? "On — automatic email reminders are sent before detected deadlines in active briefs."
-                : "Off by default — turn on to receive automatic email reminders before detected brief deadlines."
-          }
-          action={
-            <button
-              type="button"
-              role="switch"
-              aria-checked={isSupabase ? reminderPref.emailRemindersEnabled : false}
-              aria-label="Email deadline reminders"
-              aria-busy={prefLoading || prefSaving || undefined}
-              disabled={!isSupabase || prefLoading || prefSaving}
-              onClick={() => void toggleEmailReminders()}
-              className={`relative h-7 w-12 shrink-0 rounded-full transition-colors duration-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--br-orange)] disabled:cursor-not-allowed disabled:opacity-45 ${
-                isSupabase && reminderPref.emailRemindersEnabled
-                  ? "bg-[#f26430]"
-                  : "bg-[rgba(var(--br-ink-rgb),0.2)]"
-              }`}
-            >
-              <span
-                className={`absolute left-0.5 top-0.5 h-6 w-6 rounded-full bg-white shadow transition-transform duration-300 ease-out ${
-                  isSupabase && reminderPref.emailRemindersEnabled ? "translate-x-5" : "translate-x-0"
-                }`}
-              />
-            </button>
-          }
-        >
-          {isSupabase && (prefLoading || prefSaving) && (
-            <p role="status" className="mt-2 text-[12.5px] font-medium text-[color:var(--br-ink)]/55">
-              {prefSaving ? "Saving reminder preference…" : "Loading reminder preference…"}
-            </p>
-          )}
-          <Err text={prefErr} />
         </Row>
 
         <Row

@@ -14,6 +14,7 @@ import {
 } from "./lib/auth";
 import VerificationDialog from "./components/VerificationDialog";
 import { supabase, verificationOutcome, type VerificationOutcome } from "./lib/supabase";
+import { announceVerified, awaitingVerificationEmail, clearAwaitingVerification, onVerifiedElsewhere } from "./lib/verificationSignal";
 import type { AuthChangeEvent, Session as SupabaseSession } from "@supabase/supabase-js";
 
 type View = "home" | "workspace" | "account";
@@ -31,7 +32,21 @@ export default function App() {
   const [authFocus, setAuthFocus] = useState(0); // bumps whenever something sends the visitor to the sign-in box
   const [verification, setVerification] = useState<VerificationOutcome | null>(verificationOutcome);
   const user = auth?.user ?? null;
-  const prefillEmail = verificationOutcome?.status === "verified" ? verificationOutcome.email : "";
+  const [prefillEmail, setPrefillEmail] = useState(verificationOutcome?.status === "verified" ? verificationOutcome.email : "");
+
+  // Opened from the email link: tell the tab where the account was created, so it can show the pop-up too.
+  useEffect(() => {
+    if (verificationOutcome?.status === "verified") announceVerified(verificationOutcome.email);
+  }, []);
+
+  // The tab that created the account: show "account verified" the moment the link is clicked in another tab.
+  useEffect(() => onVerifiedElsewhere(({ email }) => {
+    const waiting = awaitingVerificationEmail();
+    if (!waiting || (email && email !== waiting)) return;
+    clearAwaitingVerification();
+    setPrefillEmail(email || waiting);
+    setVerification({ status: "verified", email: email || waiting, where: "signup-tab" });
+  }), []);
 
   useEffect(() => {
     const on = () => { setView(read()); window.scrollTo(0, 0); };

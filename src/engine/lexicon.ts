@@ -182,6 +182,14 @@ export const VAGUE: Vague[] = [
     casual: (q) => `"${q}": what budget range are you thinking?`,
   },
   {
+    key: "budget",
+    // "Budget same hi rahega": same as an amount agreed earlier, which this brief does not have yet
+    res: [/\b(?:budget\s+(?:will\s+)?(?:remain|stay|stays|remains|is)\s+(?:the\s+)?same|same\s+budget|budget\s+same(?:\s+hi)?(?:\s+rahega)?|budget\s+(?:as\s+before|unchanged))\b/i],
+    why: ["Specific"],
+    ask: (q) => `You said "${q}". What is the agreed budget amount, so it can be written into this brief?`,
+    casual: (q) => `"${q}": what's the amount we agreed on?`,
+  },
+  {
     key: "pages",
     res: [/\b(?:big|large|huge|bahut\s+saare|lots\s+of|many|multiple|several|few|kuch)\s+pages?\b/i, /\b(?:simple|small|basic)\s+(?:site|website)\b/i],
     why: ["Measurable"],

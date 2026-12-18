@@ -147,6 +147,7 @@ export default function Workspace({
   const [hydrating, setHydrating] = useState<boolean>(() => isCloud && !seed);
   const [cloudError, setCloudError] = useState<string | null>(null);
   const [step, setStep] = useState<number | null>(null);
+  const [analyzeError, setAnalyzeError] = useState<string | null>(null);
   const [replyStage, setReplyStage] = useState<ReconcileStage | null>(null);
   const [tab, setTab] = useState<TabId>("brief");
   const [active, setActive] = useState<string | null>(null);
@@ -302,8 +303,16 @@ export default function Workspace({
     setWhatIfIds([]);
     setDeliverPrompt(null);
     setSeenFeas("");
+    setAnalyzeError(null);
     for (let i = 2; i <= 5; i++) { setStep(i); await sleep(280); }
-    const next = await analyzeBrief(t);
+    let next: Session;
+    try {
+      next = await analyzeBrief(t);
+    } catch (err) {
+      setAnalyzeError(err instanceof Error ? err.message : String(err));
+      setStep(null);
+      return;
+    }
     setAnalysisKey((k) => k + 1);
     setBriefStagger(true);
     briefId.current = null; // a new message is a new brief in the history
@@ -462,6 +471,7 @@ export default function Workspace({
             activeId={active}
             onPick={fromMark}
             onAnalyze={run}
+            analyzeError={analyzeError}
             busy={step !== null}
             replyStage={replyStage}
             onReply={reply}

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { EMAIL_RE, MIN_PASSWORD, signIn, signInLocal, signUp, signUpLocal, USERNAME_RE, type AuthSource } from "../lib/auth";
 import { DEMOS, seedDemo, type Demo } from "../lib/demo";
 import { DUR, EASE_SMOOTH } from "../lib/motion";
+import { markAwaitingVerification } from "../lib/verificationSignal";
 
 type Mode = "signin" | "signup";
 
@@ -44,6 +45,15 @@ export default function AuthCard({ onSuccess, focusKey, prefillEmail = "" }: { o
     const id = setTimeout(() => setPulse(false), 1400);
     return () => clearTimeout(id);
   }, [focusKey]);
+
+  // After verification (in this tab or another): switch to sign in with the registered email filled in.
+  useEffect(() => {
+    if (!prefillEmail) return;
+    setMode("signin");
+    setEmail(prefillEmail);
+    setError("");
+    setNotice("");
+  }, [prefillEmail]);
 
   const switchMode = () => {
     setMode(signup ? "signin" : "signup");
@@ -92,9 +102,10 @@ export default function AuthCard({ onSuccess, focusKey, prefillEmail = "" }: { o
       }
       setPassword("");
       setConfirm("");
+      if (res.needsConfirmation) markAwaitingVerification(res.email);
       setNotice(
         res.needsConfirmation
-          ? `Check your inbox (${res.email}) and click the verification link to confirm your email before signing in.`
+          ? `A verification email has been sent to ${res.email}. Please open it and select the verification link. This page will update automatically once your email address is confirmed.`
           : `Account created for ${res.email}. You can sign in once email login is enabled.`,
       );
       return;

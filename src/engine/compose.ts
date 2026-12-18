@@ -1,7 +1,28 @@
 import { ASSET_KEYS, CORE } from "./lexicon";
 import type { Field, Session } from "./types";
 
-export const openFields = (s: Session) => s.fields.filter((f) => f.status !== "confirmed").sort((a, b) => a.priority - b.priority);
+/** Clarification questions raised by feasibility findings, shaped as open items so they join the Clarify list. */
+export const feasibilityQuestions = (s: Session): Field[] => {
+  // a question that a brief field already asks (or the client already answered) is not repeated
+  const seen = new Set<string>(s.fields.map((f) => f.ask.toLowerCase()));
+  const out: Field[] = [];
+  const rank = { High: -1, Medium: 4.5, Low: 50 } as const;
+  for (const a of s.alerts) {
+    if (a.kind !== "feasibility" || !a.risk) continue;
+    a.risk.questions.forEach((q, i) => {
+      const k = q.toLowerCase();
+      if (seen.has(k)) return;
+      seen.add(k);
+      out.push({
+        id: `${a.id}__q${i}`, key: "feasibility", label: `${a.risk!.level} ${a.risk!.category.toLowerCase()} risk`, group: "core", status: "tbc",
+        ask: q, askCasual: q, chips: [], priority: rank[a.risk!.level] + i * 0.01, quote: a.risk!.quote,
+      });
+    });
+  }
+  return out;
+};
+
+export const openFields = (s: Session) => [...s.fields.filter((f) => f.status !== "confirmed"), ...feasibilityQuestions(s)].sort((a, b) => a.priority - b.priority);
 const proposals = (s: Session) => s.suggestions.filter((x) => x.state === "proposed");
 const deliverable = (s: Session) => s.fields.find((f) => f.key === "deliverable");
 const noun = (s: Session) => { const d = deliverable(s); return d?.status === "confirmed" && d.value ? d.value.toLowerCase() : "project"; };

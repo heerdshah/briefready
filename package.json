@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
+    "test:engine": "node scripts/test-engine.mjs",
     "test:hinglish": "tsx --test src/engine/hinglish.test.ts"
   },
   "dependencies": {
