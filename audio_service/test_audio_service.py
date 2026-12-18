@@ -3409,5 +3409,41 @@ class AudioServiceTests(unittest.TestCase):
         self.assertIn("लोगो", hi_data["original_text"])
 
 
+class HinglishBriefTranslationTests(unittest.TestCase):
+    """Offline checks for Hinglish detection, Google preparation and calque repair (no network)."""
+
+    def test_detects_hinglish_with_feminine_and_polite_verbs(self) -> None:
+        from audio_service.translator import detect_script
+
+        self.assertEqual(detect_script("Logo main provide karungi, photos aap arrange kar dena"), "roman_hinglish")
+        self.assertEqual(detect_script("Shukravar tak bhej dena"), "roman_hinglish")
+        self.assertIsNone(detect_script("I need a 5-page portfolio website by Friday.", allow_extended_latin=False))
+        self.assertIsNone(detect_script("Dena from marketing will send the logo.", allow_extended_latin=False))
+
+    def test_prepares_idioms_and_weekdays_before_google(self) -> None:
+        from audio_service.translator import _roman_hinglish_to_devanagari
+
+        self.assertIn("if possible", _roman_hinglish_to_devanagari("Agar ho sake toh dark mode bhi daal dena"))
+        self.assertIn("handle", _roman_hinglish_to_devanagari("hosting aap dekh lena"))
+        self.assertIn("शुक्रवार", _roman_hinglish_to_devanagari("Shukravar tak bhej dena"))
+        self.assertIn("करूँगी", _roman_hinglish_to_devanagari("Logo main provide karungi"))
+        self.assertIn("day after tomorrow", _roman_hinglish_to_devanagari("parso se pehle bhej dungi"))
+
+    def test_repairs_calques_that_change_owner_or_deadline(self) -> None:
+        from audio_service.translator import _fix_hinglish_calques as fix
+
+        self.assertEqual(
+            fix("Logo main provide karungi, photos aap arrange kar dena", "I will provide the logo, you can arrange the photos."),
+            "I will provide the logo, please arrange the photos.",
+        )
+        # an ability question keeps "can"
+        self.assertEqual(fix("Kya aap SEO kar sakte ho? kar dena", "Can you do SEO?"), "Can you do SEO?")
+        self.assertEqual(fix("Budget 50 hazaar hai", "The budget is 50 hazaar"), "The budget is 50,000")
+        self.assertEqual(fix("parso tak bhej dungi", "I will send it till the day after tomorrow."), "I will send it by the day after tomorrow.")
+        self.assertEqual(fix("Mujhe 3 din mein chahiye", "I want it in 3 days"), "I want it within 3 days")
+        self.assertEqual(fix("prices badalte rehte hain", "prices are subject to change"), "prices keep changing")
+        self.assertEqual(fix("x", "send it the day before tomorrow"), "send it before the day after tomorrow")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -170,7 +170,13 @@ ROMAN_HINGLISH_RE = re.compile(
     r"kya|kyaa|kaise|jaldi|jldi|baad|dekh|lenge|subah|shaam|dopahar|raat|waghaira|wagera|"
     r"mahine|hafte|paise|kharcha|ekdum|ekdam|baki|baaki|hona|karo|rakho|rakhna|bhi|"
     r"zyada|jyada|zyda|jyda|zyaada|achhe|acche|ache|achha|accha|acha|badhiya|badiya|"
-    r"lag\s+rahe|lag\s+raha|lag\s+rahi|lagna|matlab|mtlb|kaafi|kafi|pasand|aaye|aaya|woh|aisa|aise|aisi)\b",
+    r"lag\s+rahe|lag\s+raha|lag\s+rahi|lagna|matlab|mtlb|kaafi|kafi|pasand|aaye|aaya|woh|aisa|aise|aisi|"
+    r"aap|aapko|aapka|aapki|aapke|aapse|tumhe|tumhara|tumhari|tumhare|"
+    r"karungi|karoongi|karogi|karegi|dungi|doongi|degi|dena|dijiye|dijie|kijiye|kariye|lijiye|likhna|likho|likhunga|likhungi|"
+    r"bhejungi|bhejoongi|banao|banaiye|banaoge|banaogi|hogi|chalega|chalegi|banega|banegi|milega|milegi|jayega|jaayega|jayegi|"
+    r"shayad|shaayad|pakka|haftay|hafta|mahina|saal|hazaar|hazar|sirf|wala|wali|wale|liye|mein|paas|saath|"
+    r"naya|nayi|naye|purana|purani|purane|dikhna|dikhe|dikhega|rehte|rehta|rehti|hote|hota|hoti|chahte|chahti|chahta|"
+    r"somvar|somwar|mangalvar|mangalwar|budhvar|budhwar|guruvar|guruwar|shukravar|shukrawar|shanivar|shaniwar|ravivar|raviwar|itwar)\b",
     re.IGNORECASE,
 )
 
@@ -185,7 +191,8 @@ ROMAN_MARATHI_RE = re.compile(
 
 # Romanized Hindi words that are also ordinary English words or names; one of these alone is not a Hinglish cue.
 _HINGLISH_ENGLISH_HOMOGRAPHS = frozenset(
-    {"mat", "hum", "mere", "banana", "lena", "agar", "aisa", "kal", "tak", "kab", "dekh", "bhai", "toh", "yeh", "woh"}
+    {"mat", "hum", "mere", "banana", "lena", "agar", "aisa", "kal", "tak", "kab", "dekh", "bhai", "toh", "yeh", "woh",
+     "dena", "saal", "wale", "pakka"}
 )
 _MARATHI_ENGLISH_HOMOGRAPHS = frozenset({"kay", "mala", "hava", "kasa", "kase", "kashi", "dya", "dein", "tumi", "asel"})
 
@@ -591,6 +598,27 @@ _ROMAN_TO_DEVANAGARI: dict[str, str] = {
     "abhi": "अभी",
     "wagera": "वगैरह",
     "waghaira": "वगैरह",
+    # feminine / plural future forms ("Logo main provide karungi" came back untranslated)
+    "karungi": "करूँगी", "karoongi": "करूँगी", "karogi": "करोगी", "karegi": "करेगी",
+    "dungi": "दूँगी", "doongi": "दूँगी", "degi": "देगी", "dedungi": "दे दूँगी", "legi": "लेगी", "lunga": "लूँगा", "lungi": "लूँगी",
+    "bhejungi": "भेजूँगी", "bhejoongi": "भेजूँगी", "launga": "लाऊँगा", "laungi": "लाऊँगी",
+    "likh": "लिख", "likhna": "लिखना", "likho": "लिखो", "likhiye": "लिखिए", "likhunga": "लिखूँगा", "likhungi": "लिखूँगी",
+    "likhenge": "लिखेंगे", "bana": "बना", "banao": "बनाओ", "banaiye": "बनाइए", "banaoge": "बनाओगे", "banaogi": "बनाओगी",
+    "banayenge": "बनाएँगे", "banaenge": "बनाएँगे", "banaunga": "बनाऊँगा", "banaungi": "बनाऊँगी",
+    "kijiye": "कीजिए", "kariye": "करिए", "lijiye": "लीजिए", "dijie": "दीजिए",
+    "hogi": "होगी", "jayegi": "जाएगी", "jaayega": "जाएगा", "milegi": "मिलेगी",
+    "chalega": "चलेगा", "chalegi": "चलेगी", "banega": "बनेगा", "banegi": "बनेगी",
+    "dikhna": "दिखना", "dikhe": "दिखे", "dikhega": "दिखेगा", "dikhegi": "दिखेगी", "dikhana": "दिखाना",
+    "rehte": "रहते", "rehta": "रहता", "rehti": "रहती", "hote": "होते", "hota": "होता", "hoti": "होती",
+    "chahte": "चाहते", "chahti": "चाहती", "chahta": "चाहता", "sake": "सके",
+    "pe": "पे", "upar": "ऊपर", "neeche": "नीचे", "niche": "नीचे", "sambhal": "संभाल", "sambhaal": "संभाल", "pakka": "पक्का", "shayad": "शायद", "shaayad": "शायद",
+    "sirf": "सिर्फ़", "sab": "सब", "sabhi": "सभी", "paas": "पास", "taraf": "तरफ़", "naya": "नया", "nayi": "नई", "naye": "नए",
+    "purana": "पुराना", "purani": "पुरानी", "purane": "पुराने", "agle": "अगले", "agla": "अगला", "agli": "अगली",
+    "hafta": "हफ़्ता", "haftay": "हफ़्ते", "haftey": "हफ़्ते", "mahina": "महीना", "saal": "साल", "parson": "परसों",
+    # weekdays: "Shukravar tak bhej dena" came back as "send it to Shukravar"
+    "somvar": "सोमवार", "somwar": "सोमवार", "mangalvar": "मंगलवार", "mangalwar": "मंगलवार", "budhvar": "बुधवार",
+    "budhwar": "बुधवार", "guruvar": "गुरुवार", "guruwar": "गुरुवार", "shukravar": "शुक्रवार", "shukrawar": "शुक्रवार",
+    "shanivar": "शनिवार", "shaniwar": "शनिवार", "ravivar": "रविवार", "raviwar": "रविवार", "itwar": "इतवार",
 }
 
 _ENGLISH_PRESERVE = {
@@ -834,9 +862,29 @@ def _normalize_roman_hinglish_variants(text: str) -> str:
     return out
 
 
+# Brief idioms Google mistranslates word by word; rewritten in Hinglish/English it renders them correctly.
+_HINGLISH_BRIEF_PHRASES: tuple[tuple[str, str], ...] = (
+    # "agar ho sake toh dark mode bhi" came back as "If you want then ..."
+    (r"\b(?:agar\s+)?ho\s+sake\s+(?:to|toh)\b|\bagar\s+possible\s+(?:ho\s+)?(?:to|toh)\b", "if possible"),
+    # "hosting aap dekh lena" means "you handle the hosting", not "you can check the hosting"
+    (r"\b(aap|aapko|tum|tumhe)\b([^,.;!?\n]{0,30}?)\b(?:dekh|sambhal|sambhaal)\s+(lena|lo|lijiye|lena\s+na|lenge)\b",
+     r"\1\2 handle kar \3"),
+    (r"\b(?:dekh|sambhal|sambhaal)\s+(lena|lo|lijiye)\b(?=[^,.;!?\n]{0,30}?\b(?:aap|tum)\b)", r"handle kar \1"),
+    # "parso se pehle" came back as "the day before tomorrow" (= today)
+    (r"\bpar(?:so|son|soon)\s+se\s+pehle\b", "day after tomorrow se pehle"),
+)
+
+
+def _prepare_hinglish_brief_phrases(text: str) -> str:
+    out = text
+    for pat, repl in _HINGLISH_BRIEF_PHRASES:
+        out = re.sub(pat, repl, out, flags=re.IGNORECASE)
+    return out
+
+
 def _roman_hinglish_to_devanagari(text: str) -> str:
     """Transliterate Romanized Hindi words to Devanagari while keeping English words intact."""
-    protected, pii_map = _protect_pii_tokens(_normalize_roman_hinglish_variants(text))
+    protected, pii_map = _protect_pii_tokens(_prepare_hinglish_brief_phrases(_normalize_roman_hinglish_variants(text)))
 
     def _repl(m: re.Match[str]) -> str:
         w = m.group(0)
@@ -2742,8 +2790,59 @@ def translate_to_clean_english(
     )
     translated = result.get("translated_text")
     if isinstance(translated, str):
-        result["translated_text"] = _drop_verb_as_skip(text, translated)
+        translated = _drop_verb_as_skip(text, translated)
+        if result.get("detected_script") == "roman_hinglish" or _has_roman_hinglish_cue(text or ""):
+            translated = _fix_hinglish_calques(text, translated)
+        result["translated_text"] = translated
     return result
+
+
+_HI_TAK_RE = re.compile(r"\b(?:tak|tk)\b|तक", re.IGNORECASE)
+_HI_POLITE_ASK_RE = re.compile(
+    r"\b(?:aap|aapko|tum|tumhe)\b[^,.;!?\n]{0,40}?\b(?:de\s*dena|dena|dedo|de\s*do|dijiye|dijie|lena|lijiye|kar\s*do|kardo|karo|kariye|kijiye)\b"
+    r"|\b(?:de\s*dena|dena|dijiye|lena|lijiye|kar\s*do|kariye|kijiye)\b[^,.;!?\n]{0,40}?\b(?:aap|tum)\b",
+    re.IGNORECASE,
+)
+_HI_ABILITY_RE = re.compile(r"\bsak(?:te|ta|ti|oge|ogi|enge)\b|\bpaoge\b|\bpayenge\b", re.IGNORECASE)
+_HI_WITHIN_RE = re.compile(
+    r"\b(?:\d+|ek|do|teen|char|paanch)\s*(?:din|dino|dinon|haft\w*|mahin\w*|days?|weeks?|months?)\s+(?:ke\s+)?(?:andar|mein|me|main|bhitar)\b",
+    re.IGNORECASE,
+)
+_DEADLINE_AFTER_TILL = (
+    r"(?:the\s+)?(?:day\s+after\s+tomorrow|tomorrow|today|tonight|this\s+evening|next\s+(?:week|month|monday|tuesday|wednesday|"
+    r"thursday|friday|saturday|sunday)|this\s+(?:week|month)|the\s+end\s+of|end\s+of|monday|tuesday|wednesday|thursday|friday|"
+    r"saturday|sunday|\d)"
+)
+
+
+def _format_thousands(match: re.Match[str]) -> str:
+    value = float(match.group(1)) * 1000
+    return f"{int(value):,}" if value.is_integer() else f"{value:,.0f}"
+
+
+def _fix_hinglish_calques(source: str, english: str) -> str:
+    """Repair Google's literal renderings of Hinglish brief phrases where they change who does what, or when."""
+    out = english
+    # "50 hazaar" is left untranslated by every remote translator
+    out = re.sub(r"\b(\d+(?:\.\d+)?)\s*(?:hazaar|hazar|hajar|hazzar|hzr)\b", _format_thousands, out, flags=re.IGNORECASE)
+    # "photos aap arrange kar dena" is a request ("please arrange the photos"), not an option ("you can arrange")
+    if _HI_POLITE_ASK_RE.search(source) and not _HI_ABILITY_RE.search(source):
+        out = re.sub(r"(^|[.!?]\s+)you\s+can\s+(?=[a-z])", lambda m: m.group(1) + "Please ", out, flags=re.IGNORECASE)
+        out = re.sub(r"(?<=[,;:]\s)you\s+can\s+(?=[a-z])", "please ", out, flags=re.IGNORECASE)
+        out = re.sub(r"\b([a-z]+)\s+you\s+take\s+care\b(?!\s+of)", r"please take care of the \1", out, flags=re.IGNORECASE)
+    # "kal tak / Monday tak" is a deadline: "by tomorrow", not "till tomorrow"
+    if _HI_TAK_RE.search(source):
+        out = re.sub(rf"\b(?:till|until)\s+(?={_DEADLINE_AFTER_TILL})", "by ", out, flags=re.IGNORECASE)
+    # "3 din mein" is a deadline window: "within 3 days"
+    if _HI_WITHIN_RE.search(source):
+        out = re.sub(r"\bin\s+(?=(?:\d+|one|two|three|four|five|a)\s+(?:days?|weeks?|months?)\b)", "within ", out, flags=re.IGNORECASE)
+    # "prices badalte rehte hain" means they keep changing, not "subject to change"
+    if re.search(r"\breh(?:te|ta|ti)\b|रहते|रहता|रहती", source, re.IGNORECASE):
+        out = re.sub(r"\bare\s+subject\s+to\s+change\b", "keep changing", out, flags=re.IGNORECASE)
+    # the day before tomorrow is today; "parso se pehle" means before the day after tomorrow
+    out = re.sub(r"\bthe\s+day\s+before\s+tomorrow\b", "before the day after tomorrow", out, flags=re.IGNORECASE)
+    out = re.sub(r"\b(by|before|till|until|on)\s+day\s+after\s+tomorrow\b", r"\1 the day after tomorrow", out, flags=re.IGNORECASE)
+    return out
 
 
 # Hindi "छोड़ देना" / "chhod do" (Gujarati "છોડી દો", Tamil "விட்டுவிடு") means drop it; MT renders it "leave the X", which reads as keep-it-as-is in a brief.
