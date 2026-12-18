@@ -38,7 +38,7 @@ function offlineClient(): SupabaseClient {
 export type VerificationOutcome =
   /** `where`: "link" = opened from the email link; "signup-tab" = the tab that created the account;
    *  "created" = account created and ready at once (email confirmation is off in Supabase). */
-  | { status: "verified"; email: string; where?: "link" | "signup-tab" | "created" }
+  | { status: "verified"; email: string; where?: "link" | "signup-tab" | "created"; needsConfirmation?: boolean }
   | { status: "failed"; reason: "expired" | "invalid" };
 
 /** Decodes the email claim from a Supabase JWT so the sign-in form can be pre-filled. Never throws. */

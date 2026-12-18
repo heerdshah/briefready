@@ -43,9 +43,9 @@ export default function App() {
   // Account created and usable at once: show the pop-up here, then the sign-in form with the email filled in.
   useEffect(() => {
     const on = (e: Event) => {
-      const email = (e as CustomEvent<{ email: string }>).detail?.email ?? "";
+      const { email = "", needsConfirmation = false } = (e as CustomEvent<{ email: string; needsConfirmation: boolean }>).detail ?? {};
       setPrefillEmail(email);
-      setVerification({ status: "verified", email, where: "created" });
+      setVerification({ status: "verified", email, where: "created", needsConfirmation });
     };
     window.addEventListener("br-account-created", on);
     return () => window.removeEventListener("br-account-created", on);

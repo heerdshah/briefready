@@ -26,7 +26,9 @@ export default function VerificationDialog({
   const created = ok && outcome.where === "created";
   const title = created ? "Your account has been created" : ok ? "Your account has been verified" : expired ? "This verification link has expired" : "We could not verify your email address";
   const body = created
-    ? "Welcome to BriefReady. Your account has been created successfully and is ready to use. You may now sign in using the email address and password you have just registered with."
+    ? outcome.needsConfirmation
+      ? "Welcome to BriefReady. Your account has been created successfully. Before your first sign-in, please confirm your email address using the message we have sent you; you may then sign in using the email address and password you have just registered with."
+      : "Welcome to BriefReady. Your account has been created successfully and is ready to use. You may now sign in using the email address and password you have just registered with."
     : ok
     ? outcome.where === "signup-tab"
       ? "Your email address has been confirmed and your BriefReady account is now active. You may now sign in using the email address and password you registered with."

@@ -107,12 +107,7 @@ export async function signUp(username: string, email: string, password: string):
     const { data, error } = await supabase.auth.signUp({
       email: mail,
       password,
-      options: {
-        data: { username: name },
-        // return to the page the visitor signed up from, so the "account verified" pop-up opens there
-        // (the origin must be listed under Authentication > URL Configuration > Redirect URLs in Supabase)
-        emailRedirectTo: `${window.location.origin}/`,
-      },
+      options: { data: { username: name } },
     });
     if (error) return { ok: false, error: readableSignUpError(error.message) };
     if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
